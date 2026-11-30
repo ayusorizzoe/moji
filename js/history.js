@@ -159,12 +159,52 @@
       apply(st, op) { st.objects = setGroups(orderBy(st.objects, op.to), op.groups, 'to'); },
       revert(st, op) { st.objects = setGroups(orderBy(st.objects, op.from), op.groups, 'from'); },
     },
+    // mirroring: changes = [{ id, from: { x, y, rotation, flipX, flipY }, to }].
+    // an emoji's look is position · rotation · flip (flip first, in its own
+    // frame), so a mirror across a world axis keeps every part consistent:
+    // the position reflects across the axis, the rotation changes sign, and
+    // the flip on that axis toggles. mirroring twice restores the original.
+    'mirror-objects': {
+      apply(st, op) { st.objects = setMirror(st.objects, op.changes, 'to'); },
+      revert(st, op) { st.objects = setMirror(st.objects, op.changes, 'from'); },
+    },
     // visibility and locking: changes = [{ id, from: { hidden, locked }, to }]
     'set-flags': {
       apply(st, op) { st.objects = setFlags(st.objects, op.changes, 'to'); },
       revert(st, op) { st.objects = setFlags(st.objects, op.changes, 'from'); },
     },
   };
+
+  // the changes for mirroring objects across a world axis through (cx, cy):
+  // axis 'x' flips left to right, 'y' top to bottom
+  function mirrorChanges(objects, axis, cx, cy) {
+    return objects.map((o) => {
+      const from = { x: o.x, y: o.y, rotation: o.rotation, flipX: Boolean(o.flipX), flipY: Boolean(o.flipY) };
+      const to = { ...from, rotation: from.rotation === 0 ? 0 : -from.rotation };
+      if (axis === 'x') {
+        to.x = 2 * cx - o.x;
+        to.flipX = !from.flipX;
+      } else {
+        to.y = 2 * cy - o.y;
+        to.flipY = !from.flipY;
+      }
+      return { id: o.id, from, to };
+    });
+  }
+
+  function setMirror(objects, changes, side) {
+    const byId = new Map(changes.map((c) => [c.id, c[side]]));
+    return objects.map((o) => {
+      const m = byId.get(o.id);
+      if (!m) return o;
+      const next = { ...o, x: m.x, y: m.y, rotation: m.rotation };
+      ['flipX', 'flipY'].forEach((key) => {
+        if (m[key]) next[key] = true;
+        else delete next[key];
+      });
+      return next;
+    });
+  }
 
   function setFlags(objects, changes, side) {
     const byId = new Map(changes.map((c) => [c.id, c[side]]));
@@ -418,6 +458,9 @@
       const prev = beforeById.get(o.id);
       if (!prev) return { kind: 'in', object: o };
       const p = prev.o;
+      if (Boolean(p.flipX) !== Boolean(o.flipX) || Boolean(p.flipY) !== Boolean(o.flipY)) {
+        return { kind: 'same', object: o }; // a mirror shows its result at once
+      }
       if (p.x !== o.x || p.y !== o.y || p.size !== o.size || p.rotation !== o.rotation) {
         return { kind: 'move', from: p, object: o };
       }
@@ -496,6 +539,11 @@
     return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   }
 
+  // a canvas background: a '#rrggbb' color, or 'transparent' (no background)
+  function isBackground(value) {
+    return value === 'transparent' || isColor(value);
+  }
+
   function sceneAt(transition, t) {
     const e = t;
     const objects = transition.entries.map((entry) => {
@@ -557,6 +605,8 @@
       isFiniteNumber(o.rotation) && isFiniteNumber(o.order) &&
       (o.groupId === undefined || typeof o.groupId === 'string') &&
       (o.hidden === undefined || typeof o.hidden === 'boolean') &&
+      (o.flipX === undefined || typeof o.flipX === 'boolean') &&
+      (o.flipY === undefined || typeof o.flipY === 'boolean') &&
       (o.locked === undefined || typeof o.locked === 'boolean');
   }
 
@@ -568,6 +618,8 @@
   const isIndex = (i) => Number.isInteger(i) && i >= 0;
   const isGroupChange = (c) => !!c && typeof c.id === 'string' &&
     (c.from === null || typeof c.from === 'string') && (c.to === null || typeof c.to === 'string');
+  const isMirrorState = (m) => !!m && isFiniteNumber(m.x) && isFiniteNumber(m.y) &&
+    isFiniteNumber(m.rotation) && typeof m.flipX === 'boolean' && typeof m.flipY === 'boolean';
   const isFlags = (f) => !!f && typeof f.hidden === 'boolean' && typeof f.locked === 'boolean';
   const isIdList = (list) => Array.isArray(list) && list.every((id) => typeof id === 'string');
 
@@ -586,7 +638,7 @@
       case 'resize-canvas':
         return isValidDimensions(op.from) && isValidDimensions(op.to);
       case 'set-background':
-        return isColor(op.from) && isColor(op.to);
+        return isBackground(op.from) && isBackground(op.to);
       case 'transform-objects':
         return Array.isArray(op.changes) && op.changes.every((c) =>
           c && typeof c.id === 'string' && isValidTransform(c.from) && isValidTransform(c.to));
@@ -598,6 +650,9 @@
       case 'arrange':
         return isIdList(op.from) && isIdList(op.to) && op.from.length === op.to.length &&
           Array.isArray(op.groups) && op.groups.every(isGroupChange);
+      case 'mirror-objects':
+        return Array.isArray(op.changes) && op.changes.every((c) => c && typeof c.id === 'string' &&
+          isMirrorState(c.from) && isMirrorState(c.to));
       case 'set-flags':
         return Array.isArray(op.changes) && op.changes.every((c) => c && typeof c.id === 'string' &&
           isFlags(c.from) && isFlags(c.to));
@@ -614,7 +669,7 @@
 
   function cleanCanvas(c) {
     if (!isValidDimensions(c)) throw new Error('invalid canvas');
-    const background = /^#[0-9a-f]{6}$/i.test(c.background || '') ? c.background : '#FFFFFF';
+    const background = isBackground(c.background) ? c.background : '#FFFFFF';
     return { width: c.width, height: c.height, background };
   }
 
@@ -754,6 +809,7 @@
     createId,
     deepFreeze,
     operations,
+    mirrorChanges,
     step,
     createProject,
     getBranch,

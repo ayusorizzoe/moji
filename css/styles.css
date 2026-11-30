@@ -6,6 +6,24 @@
 /* 1. design tokens
    ========================================================================== */
 
+/* atkinson hyperlegible (braille institute, sil open font license 1.1;
+   see assets/fonts/OFL.txt), bundled so no font is fetched from elsewhere */
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  src: url("../assets/fonts/AtkinsonHyperlegible-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  src: url("../assets/fonts/AtkinsonHyperlegible-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* colors: workspace and canvas */
   --color-workspace: #D8DADC;
@@ -61,10 +79,16 @@
 
   /* control dimensions */
   --control-size: 48px;          /* height of every floating control */
-  --tool-size: 44px;             /* touch target of each tool */
-  --tools-anchor-width: 60px;    /* chevron + 🛠️ */
-  --tools-count: 7;
-  --tools-expanded-width: calc(var(--tools-anchor-width) + var(--tools-count) * var(--tool-size) + var(--space-1));
+  --tools-anchor-width: 60px;    /* chevron + 🎨 */
+  --tool-size: 44px;             /* touch target of an emoji button */
+  /* the toolbox grid: four columns beside 🎨, two rows of icon + label.
+     room is always kept on the left for the tab that shows the emoji being
+     placed, so cells share what is left (about 44px at 320px, 54px at
+     375px, 64px on wider screens) and the panel never changes size */
+  --tool-grid-pad: 6px;
+  --tab-room: calc(var(--tool-size) + 22px);
+  --tool-cell-w: clamp(42px, calc((100vw - 2 * var(--edge-offset) - var(--tools-anchor-width) - 2 * var(--tool-grid-pad) - 6px - var(--tab-room)) / 4), 64px);
+  --tool-cell-h: 58px;
   --icon-size: 22px;
   --icon-size-small: 14px;
   --icon-stroke: 2;
@@ -250,8 +274,7 @@ svg {
   cursor: default;
 }
 
-body[data-mode="place"] .stage,
-body[data-mode="delete"] .stage {
+body[data-mode="place"] .stage {
   cursor: crosshair;
 }
 
@@ -393,7 +416,7 @@ body[data-mode="delete"] .stage {
 }
 
 /* while the canvas fills the screen, the round canvas button takes the
-   corner and 🤔 steps beside it at 75% size, its top edge level with the
+   corner and ❓ steps beside it at 75% size, its top edge level with the
    button's top */
 .control-bar--help {
   transform-origin: left top;
@@ -403,7 +426,7 @@ body[data-canvas-button="true"] .control-bar--help {
   transform: translateX(calc(var(--control-size) + var(--space-2))) scale(0.75);
 }
 
-/* the smaller 🤔 keeps a touch target of about 44px or more. these insets
+/* the smaller ❓ keeps a touch target of about 44px or more. these insets
    shrink with the scale, so the left one reaches only into the gap, never
    over the canvas button */
 .control-button--help {
@@ -416,7 +439,7 @@ body[data-canvas-button="true"] .control-button--help::after {
   inset: -8px -10px -14px -8px;
 }
 
-/* on narrow screens the expanded tools need this corner; 🤔 steps aside */
+/* on narrow screens the expanded tools need this corner; ❓ steps aside */
 body[data-tools-cover="true"] .control-bar--help {
   opacity: 0;
   pointer-events: none;
@@ -435,15 +458,15 @@ body[data-tools-cover="true"] .control-bar--help > * {
   right: calc(var(--safe-right) + var(--edge-offset));
 }
 
-/* holds the tool buttons; its width is animated by js together with the
-   glass shape behind it */
+/* holds the tool buttons; its width and height are animated by js
+   together with the glass shape behind it */
 .tools {
   position: relative;
   z-index: 1;
   width: var(--tools-anchor-width);
   height: var(--control-size);
   overflow: hidden;
-  border-radius: var(--radius-capsule);
+  border-radius: 22px;
 }
 
 /* one continuous glass outline for the panel and its drop-down tab.
@@ -453,7 +476,7 @@ body[data-tools-cover="true"] .control-bar--help > * {
   top: 0;
   right: 0;
   width: var(--tools-anchor-width);
-  height: calc(var(--control-size) + var(--tool-size) + 10px);
+  height: calc(2 * var(--tool-cell-h) + 2 * var(--tool-grid-pad) + 72px);
   pointer-events: none;
 }
 
@@ -487,13 +510,13 @@ body[data-tools-cover="true"] .control-bar--help > * {
   stroke-width: 0.75;
 }
 
-/* the anchor (chevron + 🛠️) is pinned to the right edge and never moves */
+/* the anchor (chevron + 🎨) is pinned to the right edge and never moves */
 .tools__anchor {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: 0;
   width: var(--tools-anchor-width);
+  height: var(--control-size);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -523,20 +546,63 @@ body[data-tools-cover="true"] .control-bar--help > * {
   transform: rotate(180deg);
 }
 
+/* the grid: four columns, two rows, beside the anchor */
 .tools__row {
   position: absolute;
   top: 0;
-  bottom: 0;
   right: var(--tools-anchor-width);
+  display: grid;
+  grid-template-columns: repeat(4, var(--tool-cell-w));
+  grid-auto-rows: var(--tool-cell-h);
+  gap: 2px;
+  padding: var(--tool-grid-pad);
+}
+
+/* each tool: its emoji, and a small label underneath */
+.tools__row .tool-button {
+  width: 100%;
+  height: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  padding-left: var(--space-1);
+  justify-content: center;
+  gap: 3px;
+  border-radius: 16px;
+}
+
+.tools__row .emoji-icon {
+  font-size: 22px;
+}
+
+/* a long label ("delete all") may take two lines in a narrow cell */
+.tool-button__label {
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-label);
+  line-height: 1.1;
+  text-align: center;
+  color: var(--color-ink-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* an active mode (➕ placing) shows on its cell */
+.tools__row .tool-button[aria-pressed="true"] {
+  background: var(--color-fill);
+}
+
+.tools__row .tool-button[aria-pressed="true"] .tool-button__label {
+  color: var(--color-ink);
 }
 
 /* tools fade and slide in, nearest to the anchor first */
 .tools__row .tool-button {
   opacity: 0;
-  transform: translateX(10px) scale(0.92);
+  transform: translateX(8px) scale(0.94);
   transition:
     opacity var(--duration-fade) ease,
     transform var(--duration-morph) var(--ease-spring),
@@ -694,6 +760,16 @@ body[data-tools-cover="true"] .control-bar--help > * {
   bottom: calc(var(--timeline-height) + 4px);
 }
 
+/* a taller invisible strip, so the moments are easy to reach with a finger */
+.timeline__scrubber::after {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: -8px;
+  bottom: -8px;
+}
+
 .timeline__scrubber::before {
   content: "";
   position: absolute;
@@ -722,7 +798,7 @@ body[data-tools-cover="true"] .control-bar--help > * {
   margin-top: -2px;
   border-radius: var(--radius-capsule);
   background: var(--color-ink);
-  opacity: 0.55;
+  opacity: 0.16;
   pointer-events: none;
 }
 
@@ -750,7 +826,26 @@ body[data-tools-cover="true"] .control-bar--help > * {
 }
 
 .timeline[data-open="false"] .timeline__fill {
-  opacity: 0.3;
+  opacity: 0.12;
+}
+
+/* the playhead: a soft white bead with a small ink center, the moment shown */
+.timeline__knob::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  opacity: 0.55;
+  transition: opacity var(--duration-fade) ease;
+}
+
+.timeline[data-open="false"] .timeline__knob::after {
+  opacity: 0;
 }
 
 /* each change gives the marker a small pulse */
@@ -792,6 +887,133 @@ body[data-tools-cover="true"] .control-bar--help > * {
   color: var(--color-ink);
   cursor: pointer;
   touch-action: manipulation;
+}
+
+/* 🎞️ animation: the range between two handles, and its own controls */
+.timeline__anim {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: calc(var(--timeline-height) + 2px);
+}
+
+.timeline__anim[hidden] {
+  display: none;
+}
+
+.timeline[data-anim="true"] .timeline__controls {
+  display: none;
+}
+
+.timeline__export {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.timeline__export[aria-busy="true"] {
+  background: var(--color-fill);
+  color: var(--color-ink);
+}
+
+.timeline__done .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.timeline__range,
+.timeline__handle {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+}
+
+.timeline[data-anim="true"] .timeline__range,
+.timeline[data-anim="true"] .timeline__handle {
+  display: block;
+}
+
+/* the chosen part of the rail */
+.timeline__range {
+  top: 50%;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: var(--radius-capsule);
+  background: var(--color-accent);
+  opacity: 0.6;
+  box-shadow: 0 0 0 1px rgba(29, 29, 31, 0.08);
+}
+
+/* the two handles: easy to grab (the whole area near one picks it up),
+   with a grip line */
+.timeline__handle {
+  z-index: 1;
+  top: 50%;
+  width: 14px;
+  height: 30px;
+  margin: -15px 0 0 -7px;
+  border-radius: 7px;
+  background: var(--color-accent);
+  box-shadow: 0 1px 4px rgba(15, 20, 25, 0.3), 0 0 0 1px rgba(29, 29, 31, 0.15);
+}
+
+.timeline__handle::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 9px;
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: rgba(29, 29, 31, 0.45);
+}
+
+.timeline[data-anim="true"] .timeline__fill {
+  display: none;
+}
+
+.timeline[data-anim="true"] .timeline__knob {
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  opacity: 0.95;
+}
+
+.timeline[data-anim="true"] .timeline__knob::after {
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+}
+
+.timeline__export {
+  white-space: nowrap;
+}
+
+/* after a png export: an optional share, where the browser can share files */
+.share-chip {
+  position: fixed;
+  z-index: calc(var(--z-panel) + 1);
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  width: max-content;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.share-chip.is-open {
+  opacity: 1;
+  transform: none;
 }
 
 .timeline__spacer {
@@ -1072,7 +1294,381 @@ body[data-layer-drag="true"] {
   cursor: grabbing;
 }
 
-/* help: a compact, scrollable guide under 🤔 */
+/* the checkerboard that stands for "no background" (an editing aid only:
+   never drawn into exports) */
+:root {
+  --checker: repeating-conic-gradient(#E3E4E6 0% 25%, #FFFFFF 0% 50%) 0 0 / 12px 12px;
+}
+
+body[data-loading="true"] .stage,
+body[data-loading="true"] .controls {
+  pointer-events: none;
+}
+
+/* 💌 export: the object menu's look, under the toolbox's right edge */
+.export-menu {
+  top: 0;
+  left: 0;
+  padding: 4px;
+  border-radius: 20px;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.export-menu.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+/* projects: a gallery of artworks on this device */
+.gallery {
+  top: calc(var(--safe-top) + var(--edge-offset));
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(560px, calc(100vw - 2 * var(--edge-offset)));
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 24px;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
+  transform-origin: top center;
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.gallery.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.gallery__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 8px 16px;
+}
+
+.gallery__title {
+  flex: 1 1 auto;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-label);
+}
+
+.gallery__new,
+.gallery__import {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gallery__new {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.gallery__import {
+  background: var(--color-fill);
+}
+
+.gallery__new span,
+.gallery__import span {
+  font-family: var(--font-family-emoji);
+  font-size: 14px;
+}
+
+.gallery__file {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* on the narrowest phones the header's pills sit a little closer, so
+   new, import, select and close fit on one row */
+@media (max-width: 359px) {
+  .gallery__header {
+    gap: 4px;
+    padding: 10px 6px 8px 12px;
+  }
+
+  .gallery__header .gallery__new,
+  .gallery__header .gallery__import,
+  .gallery__header .gallery__select {
+    gap: 2px;
+    padding: 0 8px;
+  }
+}
+
+/* select sits with new and import, in the same pill style */
+.gallery__select {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gallery[data-selecting="true"] .gallery__select {
+  background: var(--color-ink);
+  color: var(--color-canvas);
+}
+
+/* while selecting, new and import step aside */
+.gallery[data-selecting="true"] .gallery__new,
+.gallery[data-selecting="true"] .gallery__import {
+  display: none;
+}
+
+/* a round check in each thumbnail's corner while selecting */
+.gallery[data-selecting="true"] .project-card__open {
+  position: relative;
+}
+
+.gallery[data-selecting="true"] .project-card__open::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 0 0 1.5px rgba(29, 29, 31, 0.35);
+}
+
+.gallery .project-card[data-selected="true"] .project-card__open {
+  box-shadow: inset 0 0 0 3px var(--color-accent);
+}
+
+.project-card[data-selected="true"] .project-card__open::after {
+  content: "✓";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-accent);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+}
+
+.gallery__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px 12px 16px;
+  border-top: 0.5px solid rgba(29, 29, 31, 0.12);
+}
+
+.gallery__count {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+}
+
+.gallery__bar .project-card__confirm {
+  flex: 1 1 100%;
+}
+
+.gallery__bar .project-action[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.gallery__intro {
+  margin: -4px 16px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
+.gallery__message {
+  margin: 0 16px 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+.gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 2px 12px 14px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.project-card__open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 8px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--color-fill-subtle);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fade) ease;
+}
+
+.project-card__open:active {
+  transform: scale(0.97);
+}
+
+.project-card[data-current="true"] .project-card__open {
+  box-shadow: inset 0 0 0 2px var(--color-ink);
+}
+
+/* the artwork keeps its canvas's shape */
+.project-card__art {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(15, 20, 25, 0.18);
+  object-fit: contain;
+}
+
+.project-card__art[data-transparent="true"] {
+  background: var(--checker);
+}
+
+.project-card__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding-left: 4px;
+}
+
+.project-card__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-card__badge {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+
+.project-card__more {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.project-card__more[aria-expanded="true"] {
+  background: var(--color-fill);
+}
+
+/* actions for one project, opened with ⋯ */
+.project-card__actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.project-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--color-fill-subtle);
+  font-size: 12px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.project-action span:first-child {
+  font-family: var(--font-family-emoji);
+  font-size: 15px;
+}
+
+.project-action--danger {
+  background: #FF3B30;
+  color: #FFFFFF;
+}
+
+.project-card__confirm {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-ink);
+}
+
+.project-card__rename {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--color-canvas);
+  box-shadow: inset 0 0 0 1.5px var(--color-focus);
+  font-size: var(--font-size-base); /* 16px prevents ios zoom on focus */
+}
+
+/* help: a compact, scrollable guide under ❓ */
 .help {
   top: calc(var(--safe-top) + var(--edge-offset) + var(--control-size) + var(--space-2));
   left: calc(var(--safe-left) + var(--edge-offset));
@@ -1178,22 +1774,6 @@ body[data-layer-drag="true"] {
   box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 3.5px rgba(0, 113, 227, 0.9);
 }
 
-.help__duplicate {
-  position: relative;
-  display: inline-block;
-  width: 20px;
-  height: 18px;
-  font-size: 13px;
-}
-
-.help__duplicate span {
-  position: absolute;
-  line-height: 1;
-}
-
-.help__duplicate span:first-child { left: 0; top: 0; opacity: 0.75; }
-.help__duplicate span:last-child { left: 5px; top: 5px; }
-
 .help kbd {
   padding: 1px 6px;
   border-radius: 6px;
@@ -1201,6 +1781,142 @@ body[data-layer-drag="true"] {
   font-family: var(--font-family-numeric);
   font-size: 12px;
   color: var(--color-ink);
+}
+
+/* first visit: a small invitation above the timeline (never a full screen) */
+.tutorial-invite {
+  position: fixed;
+  z-index: calc(var(--z-panel) + 3);
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  width: min(320px, calc(100vw - 2 * var(--edge-offset)));
+  padding: 14px 14px 12px;
+  border-radius: 22px;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.tutorial-invite.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.tutorial-invite__title {
+  margin: 0 0 10px;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.tutorial-invite__actions,
+.tutorial__actions {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tutorial-button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tutorial-button--primary {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* the tour's prompt, placed by js next to what it talks about */
+.tutorial {
+  position: fixed;
+  z-index: calc(var(--z-panel) + 3);
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 2 * var(--edge-offset)));
+  padding: 10px 12px 10px;
+  border-radius: 18px;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.tutorial.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.tutorial__step {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--font-family-numeric);
+  font-size: 11px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink-muted);
+}
+
+.tutorial__text {
+  margin: 0 0 8px;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+  color: var(--color-ink);
+}
+
+.tutorial__actions {
+  justify-content: flex-end;
+}
+
+.tutorial__actions .tutorial-button {
+  min-height: 34px;
+  padding: 0 12px;
+}
+
+/* the control the tour points at: a soft pulsing ring (a still ring with
+   reduced motion) */
+.tutorial-highlight {
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 2.5px var(--color-accent);
+  background-color: rgba(255, 212, 59, 0.28);
+  animation: tutorial-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes tutorial-pulse {
+  50% { background-color: rgba(255, 212, 59, 0.08); }
+}
+
+/* the first thing help says: how to begin */
+.help__welcome {
+  margin: 2px 2px 10px;
+  font-size: 15px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.35;
+  color: var(--color-ink);
+}
+
+.help__tour {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin: 2px 0 6px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 /* the branch list rises just above the timeline */
@@ -1388,7 +2104,9 @@ body[data-layer-drag="true"] {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  width: 64px;
+  /* up to five per row: narrower on the smallest phones so a full row
+     never overflows the screen */
+  width: clamp(52px, calc((100vw - 2 * var(--edge-offset) - 16px) / 5), 64px);
   height: 58px;
   padding: 4px 2px 5px;
   border: 0;
@@ -1404,6 +2122,13 @@ body[data-layer-drag="true"] {
   display: none;
 }
 
+/* the back arrow of the mirror view */
+.menu-button__icon--back .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--color-ink-muted);
+}
+
 .menu-button__icon {
   position: relative;
   display: grid;
@@ -1413,24 +2138,6 @@ body[data-layer-drag="true"] {
   font-family: var(--font-family-emoji);
   font-size: 23px;
   line-height: 1;
-}
-
-/* duplicate: two blue squares, the front one lower and to the right */
-.menu-button__icon--duplicate span {
-  position: absolute;
-  font-size: 17px;
-  line-height: 1;
-}
-
-.menu-button__icon--duplicate span:first-child {
-  left: 1px;
-  top: 0;
-  opacity: 0.75;
-}
-
-.menu-button__icon--duplicate span:last-child {
-  left: 8px;
-  top: 7px;
 }
 
 .menu-button__label {
@@ -1624,7 +2331,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 /* background colors: simple swatches and a color wheel for anything else */
 .canvas-panel__colors {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   justify-items: center;
   gap: 6px;
   padding: 6px 4px;
@@ -1654,6 +2361,11 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
     inset 0 0 0 1px rgba(29, 29, 31, 0.14),
     0 0 0 2.5px var(--color-canvas),
     0 0 0 4.5px var(--color-ink);
+}
+
+/* transparent: the checkerboard that means "no background" */
+.swatch--transparent {
+  background: repeating-conic-gradient(#D6D7DA 0% 25%, #FFFFFF 0% 50%) 0 0 / 10px 10px;
 }
 
 .swatch--wheel {
@@ -1763,9 +2475,9 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 /* 11. tools drop-down, caption, and toast
    ========================================================================== */
 
-/* the button inside the tab that the glass shape grows down under ➕ while
-   placing (showing the current emoji) or under ➖ while deleting (🧹 delete
-   all). js sets --drop-right so it sits centered under its tool. */
+/* the button inside the tab that the glass shape grows out to the left of
+   the toolbox while placing (showing the current emoji). js sets
+   --drop-right and top so it sits in the middle of the tab. */
 .tools-drop {
   position: absolute;
   z-index: 1;
@@ -1779,7 +2491,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 
 .tools-drop .tool-button {
   opacity: 0;
-  transform: translateY(-10px) scale(0.85);
+  transform: translateX(10px) scale(0.85);
   transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
 }
 
@@ -2058,6 +2770,79 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fade) ease;
 }
 
+/* a favorite carries a small star, out of the way of the emoji */
+.picker__emoji {
+  position: relative;
+}
+
+.picker__emoji[data-favorite="true"]::after {
+  content: "⭐";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 9px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.picker__section[data-category="recents"][data-empty="true"] {
+  display: none;
+}
+
+/* no favorites yet: just the one hint line, no heading */
+.picker__section[data-category="favorites"][data-empty="true"] .picker__section-title {
+  display: none;
+}
+
+.picker__section[data-category="favorites"][data-empty="true"] .picker__hint {
+  padding: 8px 8px 6px;
+}
+
+.picker__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 6px 4px 10px;
+  font-family: var(--font-family);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+.favorite-pop {
+  position: fixed;
+  z-index: calc(var(--z-panel) + 2);
+  top: 0;
+  left: 0;
+  padding: 4px;
+  border-radius: 16px;
+  opacity: 0;
+  transform: scale(0.94);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.favorite-pop.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.favorite-pop__button {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.favorite-pop__button:active {
+  background: var(--color-fill);
+}
+
 .picker__emoji:active {
   transform: scale(0.86);
   background: var(--color-fill);
@@ -2080,24 +2865,30 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 /* 13. responsive adjustments
    ========================================================================== */
 
-/* narrow phones: seven tools plus 🛠️ still fit in one row */
+/* narrow phones: a narrower 🎨 anchor leaves more room for the tools, and
+   emoji buttons elsewhere (timeline, menus) are a little smaller */
 @media (max-width: 399px) {
   :root {
-    --tool-size: 41px;
     --tools-anchor-width: 54px;
+    --tool-size: 40px;
   }
 }
 
 /* the narrowest phones (iphone se, 320px) */
 @media (max-width: 359px) {
   :root {
-    --tool-size: 34px;
     --tools-anchor-width: 48px;
     --edge-offset: 10px;
+    --tool-size: 34px;
   }
 
   .tools .emoji-icon {
     font-size: 20px;
+  }
+
+  .tool-button__label {
+    font-size: 9.5px;
+    letter-spacing: 0;
   }
 }
 
@@ -2183,8 +2974,12 @@ input:focus-visible {
   .tools__row .tool-button,
   .tools-drop .tool-button,
   .object-menu,
+  .export-menu,
   .layers,
   .help,
+  .tutorial,
+  .tutorial-invite,
+  .gallery,
   .branches,
   .caption,
   .canvas-panel,
@@ -2197,7 +2992,8 @@ input:focus-visible {
     opacity: 0;
   }
 
-  .timeline__knob.is-bumped {
+  .timeline__knob.is-bumped,
+  .tutorial-highlight {
     animation: none;
   }
 }
