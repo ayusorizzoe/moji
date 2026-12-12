@@ -111,11 +111,18 @@
       apply(st, op) { st.objects = withoutIds(st.objects, new Set([op.object.id])); },
       revert(st, op) { st.objects = insertAt(st.objects, [{ object: op.object, index: op.index }]); },
     },
+    // op.groups (optional, 0.0.6): group changes for objects already there,
+    // made in the same step (a confirmed repeat groups its original with
+    // the new copies)
     'add-objects': {
       apply(st, op) {
         st.objects = insertAt(st.objects, op.objects.map((object, i) => ({ object, index: op.indices[i] })));
+        if (op.groups) st.objects = setGroups(st.objects, op.groups, 'to');
       },
-      revert(st, op) { st.objects = withoutIds(st.objects, new Set(op.objects.map((o) => o.id))); },
+      revert(st, op) {
+        if (op.groups) st.objects = setGroups(st.objects, op.groups, 'from');
+        st.objects = withoutIds(st.objects, new Set(op.objects.map((o) => o.id)));
+      },
     },
     'delete-objects': {
       apply(st, op) { st.objects = withoutIds(st.objects, new Set(op.objects.map((o) => o.id))); },
@@ -630,6 +637,8 @@
       case 'delete-object':
         return isValidObject(op.object) && isIndex(op.index);
       case 'add-objects':
+        if (op.groups !== undefined && !(Array.isArray(op.groups) && op.groups.every(isGroupChange))) return false;
+        // falls through
       case 'delete-objects':
         return Array.isArray(op.objects) && op.objects.every(isValidObject) &&
           Array.isArray(op.indices) && op.indices.length === op.objects.length && op.indices.every(isIndex);

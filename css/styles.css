@@ -1233,6 +1233,108 @@ body[data-transforming="true"] .controls * {
   height: 16px;
 }
 
+/* select: several layers at once (0.0.6) */
+.layers__select {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--color-fill-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.layers__select[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.layer-row__check {
+  display: none;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 0 4px 0 2px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--color-ink-faint);
+}
+
+.layers[data-multi="true"] .layer-row__check {
+  display: grid;
+  place-items: center;
+}
+
+.layers[data-multi="true"] .layer-row[aria-selected="true"] .layer-row__check {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+
+.layers[data-multi="true"] .layer-row[aria-selected="true"] .layer-row__check::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border-left: 2px solid var(--color-on-accent);
+  border-bottom: 2px solid var(--color-on-accent);
+  transform: rotate(-45deg);
+}
+
+.layers__batch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
+  border-top: 1px solid var(--color-separator);
+}
+
+.layers__picked {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--color-ink-muted);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+}
+
+.layers__batch-button {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--color-fill);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.layers__batch-button--danger {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+.layers__batch-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* short screens (phones on their side): a slimmer footer leaves the list
+   more room */
+@media (max-height: 460px) {
+  .layers__batch {
+    padding: 3px 4px 3px 12px;
+  }
+  .layers__batch-button {
+    height: 28px;
+    padding: 0 12px;
+  }
+}
+
 .layers__scroll {
   position: relative;
   flex: 1 1 auto;
@@ -3338,8 +3440,9 @@ body:not([data-input="mouse"]) .only-mouse {
 .art__vtick { border-left: 2px solid var(--color-accent); border-radius: 1px; }
 .art__box { border: 1.5px dashed var(--color-ink-faint); border-radius: 8px; }
 
-/* the bubble button at the selection's corner (always reachable, even when
-   other emoji cover the selection). js places it. */
+/* the bubble button at the selection's corner: kept for the keyboard only
+   (it shows when tabbed to). fingers and the mouse tap the selection
+   itself, so the canvas carries no extra floating icon. js places it. */
 .bubble-trigger {
   position: absolute;
   top: 0;
@@ -3385,6 +3488,101 @@ body:not([data-input="mouse"]) .only-mouse {
 
 .bubble-trigger:active {
   transform: scale(0.92);
+}
+
+.bubble-trigger:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* the overlap chooser: the bubble's look, without its pointer */
+.overlap {
+  width: min(220px, calc(100vw - 2 * var(--edge-offset)));
+}
+
+.overlap__title {
+  margin: 2px 10px 6px;
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  font-weight: var(--font-weight-bold);
+}
+
+.overlap__item {
+  min-height: 48px;
+}
+
+.overlap__where {
+  flex: 0 0 auto;
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  font-weight: var(--font-weight-regular, 500);
+}
+
+.overlap__item[aria-current="true"] {
+  background: var(--color-accent-soft);
+}
+
+.overlap__thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--color-fill-subtle);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.overlap__thumb.layer-row__thumb--group {
+  display: block;
+}
+
+.overlap__thumb.layer-row__thumb--group span {
+  font-size: 17px;
+}
+
+.overlap__thumb.layer-row__thumb--group span:nth-child(1) { left: 3px; top: 4px; }
+.overlap__thumb.layer-row__thumb--group span:nth-child(2) { left: 11px; top: 13px; }
+.overlap__thumb.layer-row__thumb--group span:nth-child(3) { left: 17px; top: 2px; }
+
+/* drag to delete: a quiet midnight-blue disc that turns to the danger
+   red, and grows a little, when the dragged emoji is over it */
+.trash {
+  position: fixed;
+  z-index: var(--z-panel);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--glass-fill-strong);
+  box-shadow: var(--glass-highlight), var(--glass-edge), var(--shadow-float);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(10px) scale(0.85);
+  transition:
+    opacity var(--duration-fade) ease,
+    transform var(--duration-morph) var(--ease-spring),
+    background-color var(--duration-fade) ease,
+    box-shadow var(--duration-fade) ease;
+}
+
+.trash.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.trash.is-open.is-armed {
+  background: var(--color-danger);
+  box-shadow: 0 0 0 6px rgba(255, 107, 97, 0.25), var(--shadow-float);
+  transform: scale(1.18);
+}
+
+.trash__icon {
+  font-size: 28px;
+  line-height: 1;
 }
 
 

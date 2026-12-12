@@ -673,7 +673,9 @@
       const sx = object.x * scale + view.tx;
       const sy = object.y * scale + view.ty;
       if (sx + px < 0 || sx - px > viewportWidth || sy + px < 0 || sy - px > viewportHeight) continue;
-      visible.push({ object, px, sx, sy, overflows: sx - px < x0 || sx + px > x1 || sy - px < y0 || sy + px > y1 });
+      // over the 🗑️, what is being dragged fades (interface only)
+      const drawn = trash.armed && selection.ids.has(object.id) ? { ...object, alpha: 0.4 } : object;
+      visible.push({ object: drawn, px, sx, sy, overflows: sx - px < x0 || sx + px > x1 || sy - px < y0 || sy + px > y1 });
     }
     ctx.save();
     ctx.beginPath();
@@ -1751,6 +1753,180 @@
     return true;
   }
 
+  /* the overlap chooser (0.0.6)
+     ------------------------------------------------------------------------
+     holding a finger (or right-clicking) where several emoji overlap lists
+     them, front to back, each as itself (a group as a little stack of its
+     emoji). choosing one selects it; it then stays the one a tap reaches,
+     even under the others, so a second tap opens its bubble. hidden and
+     locked emoji are never listed (as on the canvas). a tap anywhere else
+     closes it without doing anything else. */
+  let overlapUnits = null;
+
+  function openOverlapMenu(units, sx, sy) {
+    closeObjectMenu();
+    overlapUnits = units.map((o) => unitIds(o));
+    const list = dom.overlapList;
+    list.textContent = '';
+    units.forEach((o, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'bubble__item overlap__item';
+      button.setAttribute('role', 'menuitem');
+      button.dataset.unit = String(i);
+      const thumb = document.createElement('span');
+      thumb.className = 'overlap__thumb';
+      thumb.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'bubble__label';
+      if (o.groupId) {
+        const members = doc.objects.filter((x) => x.groupId === o.groupId && isSelectable(x));
+        thumb.classList.add('layer-row__thumb--group');
+        members.slice(-3).forEach((m) => {
+          const e = document.createElement('span');
+          e.textContent = m.emoji;
+          thumb.appendChild(e);
+        });
+        label.textContent = `group · ${members.length}`;
+      } else {
+        thumb.textContent = o.emoji;
+        label.textContent = emojiName(o.emoji);
+      }
+      if (overlapUnits[i].every((id) => selection.ids.has(id))) button.setAttribute('aria-current', 'true');
+      button.append(thumb, label);
+      // front and back, so identical emoji can be told apart
+      if (i === 0 || i === units.length - 1) {
+        const where = document.createElement('span');
+        where.className = 'overlap__where';
+        where.textContent = i === 0 ? 'front' : 'back';
+        button.appendChild(where);
+      }
+      list.appendChild(button);
+    });
+    const menu = dom.overlapMenu;
+    clearTimeout(menu._hideTimer);
+    menu.hidden = false;
+    const L = bubbleLimits();
+    const w = menu.offsetWidth;
+    const h = Math.min(menu.offsetHeight, L.bottom - L.top);
+    menu.style.maxHeight = Math.round(L.bottom - L.top) + 'px';
+    const x = Math.min(Math.max(sx + stageLeft + 18, L.left), L.right - w);
+    let y = sy + stageTop - h / 2;
+    y = Math.min(Math.max(y, L.top), L.bottom - h);
+    menu.style.left = Math.round(x) + 'px';
+    menu.style.top = Math.round(y) + 'px';
+    menu.classList.remove('is-open');
+    showAnimated(menu);
+  }
+
+  function closeOverlapMenu() {
+    if (!overlapUnits) return false;
+    overlapUnits = null;
+    hideAnimated(dom.overlapMenu);
+    return true;
+  }
+
+  function onOverlapMenuClick(event) {
+    const button = event.target.closest('[data-unit]');
+    if (!button || !overlapUnits) return;
+    const ids = (overlapUnits[Number(button.dataset.unit)] || []).filter((id) => {
+      const o = doc.objects[findObjectIndex(id)];
+      return o && isSelectable(o);
+    });
+    closeOverlapMenu();
+    if (ids.length) setSelection(ids);
+  }
+
+  // desktop: a right-click on the canvas. several emoji under the pointer →
+  // the overlap chooser; one → it is selected and its bubble opens
+  function onStageContextMenu(event) {
+    event.preventDefault();
+    if (pointers.size || timeline.open || preview.kind || welcome.open) return;
+    if (mode === 'draw' || (mode === 'place' && placing.anywhere)) return;
+    measureStage();
+    const p = stagePoint(event);
+    closePanel();
+    closeLayersPanel();
+    closeOverlapMenu();
+    const units = unitsOf(hitTestAll(p.x, p.y));
+    if (units.length > 1) openOverlapMenu(units, p.x, p.y);
+    else if (units.length === 1) {
+      const ids = unitIds(units[0]);
+      if (!(ids.length === selection.ids.size && ids.every((id) => selection.ids.has(id)))) setSelection(ids);
+      openObjectMenu();
+    } else closeObjectMenu();
+  }
+
+  /* drag to delete (0.0.6)
+     ------------------------------------------------------------------------
+     while an emoji or group is being moved (one finger or the mouse, not a
+     resize, turn, pinch, placement or drawing) a 🗑️ appears near the
+     bottom, above the bars there. the finger (or pointer) over it lights
+     it up; letting go there deletes what was dragged, as one undo step
+     that brings it back where it was before the drag. moving away first,
+     letting go elsewhere, or an interrupted gesture is an ordinary move.
+     it only arms once the finger has been outside it, so a drag that
+     starts near the bottom never deletes by accident. */
+  const TRASH_RADIUS = 46;  // px around its centre that count as over it
+  const trash = { shown: false, armed: false, ready: false, x: 0, y: 0 };
+
+  function updateTrash(pointer) {
+    if (!transform) return;
+    if (!trash.shown) {
+      const size = dom.trash.offsetWidth || 60;
+      let bottom = Math.min(visibleBottom(), dom.timelineBar.getBoundingClientRect().top);
+      if (!dom.placerBar.hidden) bottom = Math.min(bottom, dom.placerBar.getBoundingClientRect().top);
+      trash.x = viewportWidth / 2;
+      trash.y = bottom - 14 - size / 2;
+      dom.trash.style.left = Math.round(trash.x - size / 2) + 'px';
+      dom.trash.style.top = Math.round(trash.y - size / 2) + 'px';
+      trash.shown = true;
+      trash.ready = false;
+      showAnimated(dom.trash);
+    }
+    const over = Math.hypot(pointer.x + stageLeft - trash.x, pointer.y + stageTop - trash.y) <= TRASH_RADIUS;
+    if (!over) trash.ready = true;
+    const armed = over && trash.ready;
+    if (armed !== trash.armed) {
+      trash.armed = armed;
+      dom.trash.classList.toggle('is-armed', armed);
+      document.body.dataset.trash = armed ? 'armed' : 'shown';
+      if (armed) {
+        const activation = navigator.userActivation;
+        if (navigator.vibrate && (!activation || activation.hasBeenActive)) navigator.vibrate(8);
+      }
+      requestRender();
+    }
+  }
+
+  function hideTrash() {
+    if (!trash.shown) return;
+    trash.shown = false;
+    trash.armed = false;
+    trash.ready = false;
+    dom.trash.classList.remove('is-armed');
+    delete document.body.dataset.trash;
+    hideAnimated(dom.trash);
+    requestRender();
+  }
+
+  // the dragged emoji go back to where the drag began (nothing recorded
+  // for the move), then one 'delete' step removes them from there
+  function dropOnTrash() {
+    const t = transform;
+    if (!t) return;
+    transform = null;
+    delete document.body.dataset.transforming;
+    t.origin.forEach((from, id) => {
+      const i = t.index.get(id);
+      if (doc.objects[i] && doc.objects[i].id === id) doc.objects[i] = { ...doc.objects[i], ...from };
+    });
+    selection.frame = computeFrame();
+    const count = selection.ids.size;
+    deleteSelection();
+    showCaption(count === 1 ? 'deleted' : `deleted ${count}`, dom.trash);
+  }
+
   // the selection's bounds on screen (with room for its handles)
   function selectionScreenBounds() {
     const f = frameOnScreen();
@@ -1938,6 +2114,7 @@
 
   function openPreview(kind, state) {
     closeObjectMenu();
+    closeOverlapMenu();
     closePanel();
     preview.kind = kind;
     preview.state = state;
@@ -2026,7 +2203,18 @@
     closePreview();
     if (!objects.length) return;
     const index = tool.insertIndex(state);
-    commit({ type: 'add-objects', label: kind, objects, indices: objects.map((o, k) => index + k) });
+    const op = { type: 'add-objects', label: kind, objects, indices: objects.map((o, k) => index + k) };
+    // a repeat becomes one group: the original and every copy, in the same
+    // undo step, so the arrangement moves, resizes and turns as one (ungroup
+    // gives the emojis back). groups are one level deep, so a repeated group
+    // joins the arrangement's group too
+    if (kind === 'repeat') {
+      const groupId = createId('group');
+      objects.forEach((o) => { o.groupId = groupId; });
+      op.groups = state.ids.map((id) => doc.objects[findObjectIndex(id)]).filter(Boolean)
+        .map((o) => ({ id: o.id, from: o.groupId || null, to: groupId }));
+    }
+    commit(op);
     tool.after(state, objects);
   }
 
@@ -2324,7 +2512,7 @@
 
   const SHAPE_WORDS = {
     line: 'a straight line', circle: 'a circle', ellipse: 'an oval', triangle: 'a triangle',
-    rectangle: 'a rectangle', square: 'a square', polygon: 'a shape with straight sides',
+    rectangle: 'a rectangle', square: 'a square', polygon: 'a shape with straight sides', star: 'a star',
   };
 
   // path helpers (artwork coordinates)
@@ -2548,6 +2736,11 @@
     };
     if (ellipseError < 0.05) return ellipse();
 
+    // star-like but not certain (uneven points, a wobbly turn): kept as
+    // drawn, rather than tidied into a polygon it isn't
+    const star = recognizeStar(pts, start, diag);
+    if (star) return star.type === 'star' ? star : null;
+
     // polygon: the corners that matter, starting from the far point
     let far = 0;
     pts.forEach((p, i) => { if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) > Math.hypot(pts[far].x - pts[0].x, pts[far].y - pts[0].y)) far = i; });
@@ -2580,6 +2773,80 @@
     }
     if (ellipseError < 0.08) return ellipse();
     return null;
+  }
+
+  // a star outline: points and dents taking turns round a middle (any
+  // number of points from 4 to 10, one test for all of them). every outer
+  // point must stand further out than the dents beside it, the points and
+  // the dents must each be about as far out as each other, each corner
+  // must move on round the middle by about the same angle, and the
+  // drawing must follow the outline closely. a clean star keeps the
+  // drawing's middle, size, turn, number of points and how deep its dents
+  // are. anything less certain stays as drawn (or another shape)
+  function recognizeStar(pts, start, diag) {
+    let far = 0;
+    pts.forEach((p, i) => { if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) > Math.hypot(pts[far].x - pts[0].x, pts[far].y - pts[0].y)) far = i; });
+    const epsilon = diag * 0.035; // finer than for polygons: dents can be shallow
+    const first = simplify(pts.slice(0, far + 1), epsilon);
+    const second = simplify(pts.slice(far).concat([pts[0]]), epsilon);
+    const corners = dropFlatCorners(first.slice(0, -1).concat(second.slice(0, -1)), 165);
+    const m = corners.length;
+    if (m < 8 || m > 20 || m % 2) return null;
+    const n = m / 2;
+    let cx = 0;
+    let cy = 0;
+    corners.forEach((c) => { cx += c.x; cy += c.y; });
+    cx /= m;
+    cy /= m;
+    const r = corners.map((c) => Math.hypot(c.x - cx, c.y - cy));
+    const outerFirst = r[0] > r[1];
+    const outer = [];
+    const inner = [];
+    for (let i = 0; i < m; i += 1) {
+      const isOuter = (i % 2 === 0) === outerFirst;
+      const a = r[(i - 1 + m) % m];
+      const b = r[(i + 1) % m];
+      if (isOuter ? !(r[i] > a && r[i] > b) : !(r[i] < a && r[i] < b)) return null;
+      (isOuter ? outer : inner).push(i);
+    }
+    const unsure = { type: 'unsure' }; // points and dents take turns: star-like
+    const mean = (list) => list.reduce((sum, i) => sum + r[i], 0) / list.length;
+    const spread = (list, mu) => Math.sqrt(list.reduce((sum, i) => sum + (r[i] - mu) ** 2, 0) / list.length) / mu;
+    const R = mean(outer);
+    const ri = mean(inner);
+    const ratio = ri / R;
+    if (ratio > 0.78 || ratio < 0.12) return unsure;
+    if (spread(outer, R) > 0.16 || spread(inner, ri) > 0.24) return unsure;
+    // the same way round all the time, about half a point's angle per corner
+    const angles = corners.map((c) => Math.atan2(c.y - cy, c.x - cx));
+    const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const steps = angles.map((a, i) => wrap(angles[(i + 1) % m] - a));
+    const dir = steps.reduce((sum, d) => sum + d, 0) >= 0 ? 1 : -1;
+    const step = Math.PI / n;
+    if (steps.some((d) => d * dir < step * 0.45 || d * dir > step * 1.6)) return unsure;
+    // the drawing must hug the outline
+    const fit = Math.sqrt(pts.reduce((sum, p) => {
+      let d = Infinity;
+      corners.forEach((c, i) => { d = Math.min(d, distanceToSegment(p, c, corners[(i + 1) % m])); });
+      return sum + d * d;
+    }, 0) / pts.length);
+    if (fit > diag * 0.04) return unsure;
+    // the turn: the outer points' angles, averaged in their n-fold symmetry
+    let sx = 0;
+    let sy = 0;
+    outer.forEach((i) => { sx += Math.cos(n * angles[i]); sy += Math.sin(n * angles[i]); });
+    const phase = Math.atan2(sy, sx) / n;
+    let clean = [];
+    for (let j = 0; j < m; j += 1) {
+      const a = phase + dir * j * step;
+      const rad = j % 2 === 0 ? R : ri;
+      clean.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad });
+    }
+    // begin at the corner nearest where the stroke began
+    let nearest = 0;
+    clean.forEach((c, i) => { if (Math.hypot(c.x - start.x, c.y - start.y) < Math.hypot(clean[nearest].x - start.x, clean[nearest].y - start.y)) nearest = i; });
+    clean = clean.slice(nearest).concat(clean.slice(0, nearest));
+    return { type: 'star', closed: true, points: clean, corners: clean, tips: n };
   }
 
   function signedArea(points) {
@@ -3147,6 +3414,7 @@
     drag: null,
     shownObjects: null,    // what the list was last built from
     shownKey: '',
+    multi: false,          // selecting several layers (check circles)
   };
   const LAYER_EDGE_SCROLL = 36;  // px from the list's edge where dragging scrolls
   const LAYER_SCROLL_SPEED = 9;  // px per frame at the very edge
@@ -3213,6 +3481,7 @@
     cancelLayerDrag();
     layerSwipe.track = null;
     closeLayerSwipe();
+    setLayersMulti(false);
     layers.open = false;
     dom.layersTool.setAttribute('aria-pressed', 'false');
     hideAnimated(dom.layers);
@@ -3241,11 +3510,12 @@
     if (!layers.open || layers.drag) return;
     const shown = scene();
     const readOnly = layersReadOnly();
-    const key = [readOnly, [...selection.ids].join(','), [...layers.expanded].join(',')].join('|');
+    const key = [readOnly, layers.multi, [...selection.ids].join(','), [...layers.expanded].join(',')].join('|');
     if (shown.objects === layers.shownObjects && key === layers.shownKey) return;
     layers.shownObjects = shown.objects;
     layers.shownKey = key;
     dom.layers.dataset.readonly = String(readOnly);
+    updateLayersBatch();
 
     const entries = layerEntries(shown.objects);
     // forget folders that no longer exist
@@ -3296,7 +3566,7 @@
     const name = document.createElement('span');
     name.className = 'layer-row__name';
     name.textContent = emojiName(o.emoji);
-    row.append(spacer, thumb, name, ...layerControls(Boolean(o.hidden), Boolean(o.locked), name.textContent));
+    row.append(layerCheck(), spacer, thumb, name, ...layerControls(Boolean(o.hidden), Boolean(o.locked), name.textContent));
     return row;
   }
 
@@ -3329,8 +3599,60 @@
     const name = document.createElement('span');
     name.className = 'layer-row__name';
     name.textContent = `group · ${entry.members.length}`;
-    row.append(expand, thumb, name, ...layerControls(hidden, locked, 'group'));
+    row.append(layerCheck(), expand, thumb, name, ...layerControls(hidden, locked, 'group'));
     return row;
+  }
+
+  // the check circle shown while selecting several layers (the row's
+  // aria-selected says whether it is ticked)
+  function layerCheck() {
+    const check = document.createElement('span');
+    check.className = 'layer-row__check';
+    check.setAttribute('aria-hidden', 'true');
+    return check;
+  }
+
+  // ----- selecting several layers -----
+  // select (in the header) shows a check circle on every row: tapping rows
+  // ticks and unticks them (they are the canvas selection, so the canvas
+  // and the list always agree). the footer counts them and offers group
+  // (two or more: an ordinary, editable group, one undo step) and delete
+  // (one undo step). done, closing the panel or escape ends it. swiping,
+  // dragging, eyes, locks and folders work as always meanwhile; hidden and
+  // locked layers can't be ticked (as on the canvas)
+  function setLayersMulti(on) {
+    if (layers.multi === on) return;
+    layers.multi = on;
+    dom.layers.dataset.multi = String(on);
+    dom.layersSelect.textContent = on ? 'done' : 'select';
+    dom.layersSelect.setAttribute('aria-pressed', String(on));
+    closeLayerSwipe();
+    layers.shownKey = '';
+    renderLayers();
+    updateLayersBatch();
+    if (on) positionLayersPanel();
+  }
+
+  function updateLayersBatch() {
+    const on = layers.multi && layers.open;
+    dom.layersBatch.hidden = !on;
+    if (!on) return;
+    const units = selectedUnitCount();
+    dom.layersPicked.textContent = units === 0 ? 'tap layers to select' : `${units} selected`;
+    const readOnly = layersReadOnly();
+    dom.layersBatch.querySelector('[data-batch="group"]').disabled = readOnly || units < 2;
+    dom.layersBatch.querySelector('[data-batch="delete"]').disabled = readOnly || units < 1;
+  }
+
+  function onLayersBatchClick(event) {
+    const button = event.target.closest('[data-batch]');
+    if (!button || button.disabled || layersReadOnly()) return;
+    cancelPreview();
+    closeObjectMenu();
+    if (button.dataset.batch === 'group') groupSelection();
+    else deleteSelection();
+    showCaption(button.dataset.batch === 'group' ? 'grouped' : 'deleted', button);
+    updateLayersBatch();
   }
 
   function layerControls(hidden, locked, label) {
@@ -3420,7 +3742,7 @@
       return;
     }
     lastTap = null;
-    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+    if (layers.multi || event.shiftKey || event.metaKey || event.ctrlKey) {
       const next = new Set(selection.ids);
       const all = reachable.every((id) => next.has(id));
       reachable.forEach((id) => (all ? next.delete(id) : next.add(id)));
@@ -3841,6 +4163,7 @@
   }
 
   function setMode(next) {
+    closeOverlapMenu();
     if (next !== 'idle') {
       clearSelection();
       closeObjectMenu();
@@ -5622,22 +5945,47 @@
     longPressTimer = null;
   }
 
+  // pressing and holding where several emoji overlap opens the overlap
+  // chooser (nothing moves, nothing is placed, the bubble stays shut). on a
+  // single unselected emoji it selects it, and moving on drags it (as
+  // before); on a single selected one it does nothing
   function startLongPress() {
     cancelLongPress();
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
-      if (!gesture || gesture.kind !== 'press-object' || pointers.size !== 1) return;
-      const hits = gesture.hits;
-      // a long press on part of the current selection edits that selection
-      // (including a lower emoji reached by cycling); otherwise the top one
-      const inSelection = hits.find((o) => selection.ids.has(o.id));
-      setSelection(inSelection ? selection.ids : unitIds(hits[0]), { editing: true });
+      if (!gesture || !['press-object', 'on-selection'].includes(gesture.kind) || pointers.size !== 1) return;
+      const units = unitsOf(gesture.hits);
+      const tick = () => {
+        // a light tick where supported (only after the page has had a real tap)
+        const activation = navigator.userActivation;
+        if (navigator.vibrate && (!activation || activation.hasBeenActive)) navigator.vibrate(8);
+      };
+      if (units.length > 1) {
+        gesture.kind = 'chooser';
+        openOverlapMenu(units, gesture.startX, gesture.startY);
+        tick();
+        return;
+      }
+      if (gesture.kind === 'on-selection') {
+        gesture.held = true; // its release doesn't open the bubble
+        return;
+      }
+      setSelection(unitIds(units[0]));
       lastTap = null;
       gesture.kind = 'long-pressed';
-      // a light tick where supported (only after the page has had a real tap)
-      const activation = navigator.userActivation;
-      if (navigator.vibrate && (!activation || activation.hasBeenActive)) navigator.vibrate(8);
+      tick();
     }, LONG_PRESS_MS);
+  }
+
+  // one representative per unit (an emoji, or a group), front to back
+  function unitsOf(hits) {
+    const seen = new Set();
+    return hits.filter((o) => {
+      const key = unitKey(o);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   function onStagePointerDown(event) {
@@ -5653,8 +6001,11 @@
 
     if (first) {
       const onSelection = selection.editing && pointInFrame(p.x, p.y);
-      // a tap that only closes a panel or the menu does nothing else
-      const closed = closePanel() || (!onSelection && closeObjectMenu());
+      // a tap that only closes a panel, the layers, the overlap chooser or
+      // the bubble does nothing else: no placing, selecting or drawing
+      // (a drag that starts this way only pans the view)
+      const closed = closePanel() || closeLayersPanel() || closeOverlapMenu() ||
+        (!onSelection && closeObjectMenu());
       gesture = {
         kind: 'pending',
         primaryId: event.pointerId,
@@ -5702,18 +6053,17 @@
         beginHandleGesture(handle, p);
         return;
       }
-      // an emoji under the finger decides first, so taps on overlapping
-      // emoji still cycle; empty space inside a multiple selection's
-      // outline still grabs the whole selection
+      // the selection comes first, even where other emoji cover it: a tap
+      // on it opens its bubble, a drag moves it. then any other emoji (a
+      // tap selects it), then empty space inside a multiple selection's
+      // outline (the whole selection), then empty space. holding where
+      // several emoji overlap opens the overlap chooser
       gesture.hits = hitTestAll(p.x, p.y);
-      if (gesture.hits.length) {
-        gesture.kind = 'press-object';
-        if (!gesture.hits.some((o) => selection.ids.has(o.id))) startLongPress();
-      } else if (onSelection) {
-        gesture.kind = 'on-selection';
-      } else {
-        gesture.kind = 'press-empty';
-      }
+      if (gesture.hits.some((o) => selection.ids.has(o.id))) gesture.kind = 'on-selection';
+      else if (gesture.hits.length) gesture.kind = 'press-object';
+      else if (onSelection) gesture.kind = 'on-selection';
+      else gesture.kind = 'press-empty';
+      if (gesture.hits.length) startLongPress();
       return;
     }
 
@@ -5737,6 +6087,7 @@
 
     // two fingers on an active selection transform it
     const onSelected = gesture.kind === 'press-object' && gesture.hits.some((o) => selection.ids.has(o.id));
+    hideTrash(); // a second finger: no longer a plain move
     if (pointers.size === 2 && selection.editing &&
         (onSelected || ['on-selection', 'long-pressed', 'drag'].includes(gesture.kind) ||
          (gesture.kind !== 'navigate' && pointInFrame(pointerPair().midX, pointerPair().midY, 40)))) {
@@ -5790,6 +6141,7 @@
           if (!gesture.shift && gesture.hits.some((o) => selection.ids.has(o.id)) && beginTransform()) {
             gesture.kind = 'drag';
             dragTo(pointer);
+            updateTrash(pointer);
           } else {
             gesture.kind = gesture.mouse ? 'pan' : 'idle-move';
           }
@@ -5817,13 +6169,19 @@
         break;
       case 'on-selection':
       case 'long-pressed':
-        if (isPrimary && moved && beginTransform()) {
-          gesture.kind = 'drag';
-          dragTo(pointer);
+        if (isPrimary && moved) {
+          cancelLongPress();
+          if (beginTransform()) {
+            gesture.kind = 'drag';
+            dragTo(pointer);
+          }
         }
         break;
       case 'drag':
-        if (isPrimary) dragTo(pointer);
+        if (isPrimary) {
+          dragTo(pointer);
+          updateTrash(pointer);
+        }
         break;
       case 'scale': {
         const d = Math.hypot(p.x - gesture.center.x, p.y - gesture.center.y);
@@ -5948,12 +6306,17 @@
         requestRender();
         break;
       case 'press-object':
-        if (tap) handleObjectTap(p.x, p.y, gesture.hits, gesture.shift);
+        if (tap) handleObjectTap(gesture.hits, gesture.shift);
         break;
       case 'press-empty':
         if (tap && !gesture.shift) {
-          if (placeAndMove()) placeOnEmptyTap(p.x, p.y);
-          else {
+          if (placeAndMove()) {
+            // with something selected, empty space only deselects; with
+            // nothing selected, it places one more
+            if (tourGuardsFirstEmoji()) showCaption('drag the emoji itself to move it', dom.placerToggle);
+            else if (selection.ids.size) clearSelection();
+            else placeOnEmptyTap(p.x, p.y);
+          } else {
             clearSelection();
             onEmptyTap(p.x, p.y);
           }
@@ -5963,7 +6326,7 @@
         if (tap && !gesture.multiDone) clearSelection();
         break;
       case 'on-selection':
-        if (tap) {
+        if (tap && !gesture.held) {
           if (gesture.shift) {
             const hit = hitTest(p.x, p.y);
             if (hit) toggleUnit(hit);
@@ -5972,6 +6335,11 @@
         }
         break;
       case 'drag':
+        // released over the 🗑️: deleted (one step, from where it was before
+        // the drag); anywhere else, or cancelled: an ordinary move
+        if (event.type === 'pointerup' && trash.armed) dropOnTrash();
+        else endTransform();
+        break;
       case 'scale':
       case 'rotate':
       case 'pinch-transform':
@@ -5980,6 +6348,7 @@
       default:
         break;
     }
+    hideTrash();
     gesture = null;
   }
 
@@ -6015,11 +6384,11 @@
   // be moved, resized or rotated straight away. while the intro asks to move
   // the first emoji, a tap that just misses it places nothing (it would
   // otherwise add a second emoji by accident)
+  function tourGuardsFirstEmoji() {
+    return tour.step === 3 && doc.objects.some((o) => o.id === tour.objectId);
+  }
+
   function placeOnEmptyTap(sx, sy) {
-    if (tour.step === 3 && doc.objects.some((o) => o.id === tour.objectId)) {
-      showCaption('drag the emoji itself to move it', dom.placerToggle);
-      return;
-    }
     const point = screenToWorld(sx, sy);
     if (hiddenByMask(point)) return;
     const object = placeEmoji(placing.emoji, point.x, point.y);
@@ -6045,46 +6414,17 @@
     }
   }
 
-  // a tap on an emoji:
-  //   not selected        → select it (top one under the finger)
-  //   selected, and alone under the finger → open or close its menu
-  //   selected, but other emoji overlap here → select the next one down
-  //                         (cycling wins where they overlap; tap a part of
-  //                         the selected emoji that nothing else covers, or
-  //                         empty space inside a multiple selection, for the menu)
-  // nothing ever moves on a tap
-  function handleObjectTap(sx, sy, hits, shift) {
+  // a tap on an emoji that isn't selected selects it (the top one under the
+  // finger; a group as a whole). a tap on the selection itself opens its
+  // bubble (see 'on-selection'); covered emoji are reached by holding (or
+  // right-clicking) for the overlap chooser. nothing ever moves on a tap
+  function handleObjectTap(hits, shift) {
     if (shift) {
       toggleUnit(hits[0]);
       return;
     }
-    const units = [];
-    const seen = new Set();
-    hits.forEach((o) => {
-      const key = unitKey(o);
-      if (!seen.has(key)) {
-        seen.add(key);
-        units.push(o);
-      }
-    });
-    const isSelection = (o) => {
-      const ids = unitIds(o);
-      return ids.length === selection.ids.size && ids.every((id) => selection.ids.has(id));
-    };
-    const current = units.findIndex(isSelection);
-    const touchesSelection = hits.some((o) => selection.ids.has(o.id));
-
-    if (units.length > 1 && current !== -1) {
-      closeObjectMenu();
-      setSelection(unitIds(units[(current + 1) % units.length]));
-      return;
-    }
-    if (touchesSelection && (units.length === 1 || current === -1)) {
-      if (menuOpen) closeObjectMenu();
-      else openObjectMenu();
-      return;
-    }
-    setSelection(unitIds(units[0]));
+    closeObjectMenu();
+    setSelection(unitIds(hits[0]));
   }
 
   function onStageWheel(event) {
@@ -6226,7 +6566,12 @@
       closeLayerSwipe();
       return;
     }
+    if (layers.multi) {
+      setLayersMulti(false);
+      return;
+    }
     if (closePanel()) return;
+    if (closeOverlapMenu()) return;
     if (cancelPreview()) return;
     if (closeObjectMenu()) return;
     // then the intro (escape skips it)
@@ -6256,7 +6601,7 @@
         if (ownSurface(event.target)) event.preventDefault();
       }, { passive: false });
     });
-    dom.stage.addEventListener('contextmenu', (event) => event.preventDefault());
+    dom.stage.addEventListener('contextmenu', onStageContextMenu);
     // long presses and drags never select text anywhere (fields excepted)
     document.addEventListener('selectstart', (event) => {
       const target = event.target;
@@ -7229,6 +7574,7 @@
     if (timeline.open) return;
     closePanel();
     closeObjectMenu();
+    closeOverlapMenu();
     // placing pauses while the timeline is open (the canvas is not edited
     // there) and continues when it closes; an unfinished drawing, repeat or
     // reflection is cancelled, never kept
@@ -9415,6 +9761,9 @@
     dom.layersCount = $('.layers__count');
     dom.layersIndicator = $('.layers__indicator');
     dom.layersClose = $('.layers__close');
+    dom.layersSelect = $('.layers__select');
+    dom.layersBatch = $('.layers__batch');
+    dom.layersPicked = $('.layers__picked');
     dom.canvasLabelText = $('.canvas-label__text');
     dom.cornerBar = $('.control-bar--help');
     dom.toolsBar = $('.control-bar--tools');
@@ -9521,6 +9870,9 @@
     dom.objectMenu = $('.bubble');
     dom.bubbleBody = $('.bubble__body');
     dom.bubbleTrigger = $('.bubble-trigger');
+    dom.overlapMenu = $('.overlap');
+    dom.overlapList = $('.overlap__list');
+    dom.trash = $('.trash');
     dom.toast = $('.toast');
     dom.canvasPanel = $('.canvas-panel');
     dom.canvasSizeForm = $('.canvas-panel__size');
@@ -9579,6 +9931,7 @@
     // object menu
     dom.objectMenu.addEventListener('click', onObjectMenuClick);
     dom.bubbleTrigger.addEventListener('click', onBubbleTriggerClick);
+    dom.overlapMenu.addEventListener('click', onOverlapMenuClick);
 
     // timeline
     dom.timelinePill.addEventListener('click', openTimeline);
@@ -9603,6 +9956,8 @@
 
     // layers
     dom.layersClose.addEventListener('click', closeLayersPanel);
+    dom.layersSelect.addEventListener('click', () => setLayersMulti(!layers.multi));
+    dom.layersBatch.addEventListener('click', onLayersBatchClick);
     dom.layersList.addEventListener('click', onLayersClick);
     dom.layersList.addEventListener('pointerdown', onLayerGripDown);
     dom.layersList.addEventListener('pointermove', onLayerGripMove);
