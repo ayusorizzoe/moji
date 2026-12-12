@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- moji's provisional app icon: an original jellyfish drawn for moji in the
+       jellyfish palette (not a copy of any vendor's emoji artwork). edit this
+       file and re-export the pngs to replace it. -->
+  <defs>
+    <radialGradient id="sea" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#1B2547"/><stop offset="0.6" stop-color="#0B1022"/><stop offset="1" stop-color="#04060C"/>
+    </radialGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B5E5FA"/><stop offset="0.55" stop-color="#8BCDF2"/><stop offset="1" stop-color="#729EE4"/>
+    </linearGradient>
+    <linearGradient id="tent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8BCDF2"/><stop offset="1" stop-color="#B6B5EF" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sea)"/>
+  <g transform="translate(512 512) scale(0.94) translate(-512 -640)">
+    <g fill="none" stroke="#B5E5FA" stroke-width="10" opacity="0.7">
+      <circle cx="790" cy="300" r="34"/><circle cx="842" cy="390" r="18"/><circle cx="228" cy="700" r="24"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-width="26">
+      <path d="M392 560 C 372 640, 420 690, 392 770 S 400 880, 380 930" stroke="url(#tent)"/>
+      <path d="M470 575 C 452 660, 500 720, 474 800 S 480 905, 466 960" stroke="url(#tent)"/>
+      <path d="M554 575 C 572 660, 524 720, 550 800 S 544 905, 558 960" stroke="url(#tent)"/>
+      <path d="M632 560 C 652 640, 604 690, 632 770 S 624 880, 644 930" stroke="url(#tent)"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-width="14" stroke="#B6B5EF" opacity="0.85">
+      <path d="M432 590 C 420 650, 446 700, 432 760"/>
+      <path d="M512 595 C 500 670, 524 730, 512 800"/>
+      <path d="M592 590 C 604 650, 578 700, 592 760"/>
+    </g>
+    <path d="M292 540 C 292 300, 732 300, 732 540 C 732 566, 706 578, 684 562 C 662 584, 628 584, 608 562 C 586 586, 550 586, 530 564 C 512 584, 494 584, 476 564 C 456 586, 418 586, 398 562 C 376 584, 342 584, 320 562 C 300 576, 292 562, 292 540 Z" fill="url(#bell)"/>
+    <path d="M346 486 C 352 428, 396 392, 462 378" fill="none" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="22" stroke-linecap="round"/>
+    <g fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="12">
+      <circle cx="452" cy="470" r="30"/><circle cx="572" cy="470" r="30"/>
+    </g>
+  </g>
+</svg>

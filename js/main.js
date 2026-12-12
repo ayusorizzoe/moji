@@ -12,7 +12,7 @@
    7b. selection and transforms
    7c. object menu, grouping and stacking
    8. modes
-   8b. tools shape and drop-down
+   8b. tools shape
    9. panels
    10. tools panel
    11. canvas properties
@@ -60,8 +60,8 @@
   const SELECTION_PAD = 6;               // screen px around the selection outline
   const MIN_FRAME_SIZE = 44;             // screen px: the outline never draws smaller than this
   const HANDLE_RADIUS = 22;              // screen px touch target of a transform handle
-  const HANDLE_DOT = 6.5;                // screen px visible handle radius
-  const ROTATE_HANDLE_OFFSET = 28;       // screen px above the outline
+  const HANDLE_DOT = 5.5;                // screen px visible handle radius (the touch target stays HANDLE_RADIUS)
+  const ROTATE_HANDLE_OFFSET = 26;       // screen px above the outline
 
   const ZOOM_MIN_FACTOR = 0.1;           // relative to the fit scale
   const ZOOM_MAX_FACTOR = 40;
@@ -176,6 +176,9 @@
      ======================================================================== */
 
   function recordEvent(event) {
+    // an open preview (drawing, repeat, reflection) is never kept silently:
+    // any other change to the artwork cancels it first
+    if (preview.kind) cancelPreview();
     H.append(project, project.activeId, event);
     H.step(doc, event);
     onDocumentChanged();
@@ -194,6 +197,8 @@
   }
 
   function undo() {
+    // undo while adjusting a preview undoes the preview (nothing was kept)
+    if (cancelPreview()) return;
     if (canUndo()) recordEvent(H.makeEvent('undo'));
   }
 
@@ -318,6 +323,11 @@
   function recenterView() {
     const target = computeFitView();
     view.fitScale = target.scale;
+    glideViewTo(target);
+  }
+
+  // glides the view to { scale, tx, ty } (at once with reduced motion)
+  function glideViewTo(target) {
     cancelViewAnimation();
 
     if (reducedMotion.matches) {
@@ -481,6 +491,62 @@
   let stageContext = null;
   let viewportWidth = 0;
   let viewportHeight = 0;
+
+  // safe areas (notch, rounded corners, home indicator) and the on-screen
+  // keyboard, for the panels and menus that js places itself. the css uses
+  // env(safe-area-inset-*) directly; js measures them with a probe.
+  const safe = { top: 0, right: 0, bottom: 0, left: 0 };
+  let safeProbe = null;
+  let keyboardInset = 0; // px of the layout viewport the keyboard covers
+
+  function measureSafeArea() {
+    if (!safeProbe) {
+      safeProbe = document.createElement('div');
+      safeProbe.setAttribute('aria-hidden', 'true');
+      safeProbe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;' +
+        'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+      document.body.appendChild(safeProbe);
+    }
+    const cs = getComputedStyle(safeProbe);
+    safe.top = parseFloat(cs.paddingTop) || 0;
+    safe.right = parseFloat(cs.paddingRight) || 0;
+    safe.bottom = parseFloat(cs.paddingBottom) || 0;
+    safe.left = parseFloat(cs.paddingLeft) || 0;
+  }
+
+  // the keyboard shrinks the visual viewport but not the layout (moji asks
+  // for interactive-widget=resizes-visual), so the canvas, its view and the
+  // artwork never move for it. only while the page is not pinch-zoomed: a
+  // zoomed page also has a smaller visual viewport
+  function updateKeyboardInset() {
+    const vv = window.visualViewport;
+    let inset = 0;
+    if (vv && Math.abs(vv.scale - 1) < 0.01) {
+      inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      if (inset < 80) inset = 0; // a browser toolbar, not a keyboard
+    }
+    if (inset === keyboardInset) return false;
+    keyboardInset = inset;
+    document.documentElement.style.setProperty('--keyboard-inset', inset + 'px');
+    document.body.dataset.keyboard = String(inset > 0);
+    return true;
+  }
+
+  function revealField(field) {
+    if (document.activeElement !== field) return;
+    const list = field.closest('.gallery__grid, .branches__list, .layers__scroll, .help__body');
+    if (!list) return;
+    const box = field.getBoundingClientRect();
+    const area = list.getBoundingClientRect();
+    const limit = Math.min(area.bottom, (window.visualViewport ? window.visualViewport.height : window.innerHeight)) - 12;
+    if (box.bottom > limit) list.scrollTop += box.bottom - limit;
+    else if (box.top < area.top + 8) list.scrollTop -= area.top + 8 - box.top;
+  }
+
+  // the lowest point js-placed panels may reach
+  function visibleBottom() {
+    return viewportHeight - Math.max(safe.bottom, keyboardInset);
+  }
   let pixelRatio = 1;
   let renderQueued = false;
 
@@ -548,9 +614,9 @@
       checkerTile.width = size;
       checkerTile.height = size;
       const t = checkerTile.getContext('2d');
-      t.fillStyle = '#FFFFFF';
+      t.fillStyle = '#EEF1F6';
       t.fillRect(0, 0, size, size);
-      t.fillStyle = '#E3E4E6';
+      t.fillStyle = '#D3D9E3';
       t.fillRect(0, 0, size / 2, size / 2);
       t.fillRect(size / 2, size / 2, size / 2, size / 2);
     }
@@ -626,18 +692,75 @@
       ctx.restore();
     }
 
-    // selection outline and handles (interface only, never exported)
+    // the hint on an empty artwork, then the selection outline and handles
+    // (interface only: drawn on the stage, never in exports or thumbnails)
+    drawEmptyHint(ctx, x0, y0, x1, y1, background);
     if (!timeline.open && selection.ids.size) drawSelection(ctx);
+    drawPreview(ctx, x0, y0, x1, y1);
+    drawStrokeTrace(ctx);
 
     updateGrid();
     positionCanvasLabel(rect);
     if (openPanel === 'canvas') positionCanvasPanel();
     if (menuOpen) positionObjectMenu();
+    positionBubbleTrigger();
     if (layers.open) {
       renderLayers();
       positionLayersPanel();
     }
     if (tour.step) updateTutorial();
+  }
+
+  // empty artwork: a quiet line near the bottom of the canvas saying how to
+  // begin, for anyone who skipped the intro or comes back to an empty
+  // project. drawn on the stage only (renderArtwork never draws it), so it
+  // is never exported, never in a thumbnail and never in the project; it
+  // never takes a tap (the stage handles taps as if it were not there).
+  // shown only while ordinary editing is available: not during the welcome
+  // or the intro, while placing, in the picker, or with the timeline open.
+  function emptyHintText() {
+    if (!libraryReady || doc.objects.length || welcome.open || tour.step || timeline.open ||
+        mode !== 'idle' || openPanel === 'picker') return '';
+    return `${usingMouse() ? 'click' : 'tap'} 🎨 then + to add your first emoji`;
+  }
+
+  function isLightColor(color) {
+    if (color === TRANSPARENT) return true; // the light checkerboard
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color || '');
+    if (!m) return false;
+    const [r, g, b] = m.slice(1).map((h) => parseInt(h, 16));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 150;
+  }
+
+  let hintFont = null;
+
+  function drawEmptyHint(ctx, x0, y0, x1, y1, background) {
+    const text = emptyHintText();
+    if (!text) return;
+    // the part of the canvas that is on screen and clear of the controls
+    const top = Math.max(y0, topControlsBottom() + 8);
+    const bottom = Math.min(y1, dom.timelineBar.getBoundingClientRect().top - 12, viewportHeight);
+    const left = Math.max(x0, 0);
+    const right = Math.min(x1, viewportWidth);
+    if (bottom - top < 60 || right - left < 120) return;
+    ctx.save();
+    if (!hintFont) hintFont = `700 15px ${getComputedStyle(document.body).fontFamily}, ${emojiFontFamily}`;
+    ctx.font = hintFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = isLightColor(background) ? 'rgba(29, 29, 31, 0.5)' : 'rgba(255, 255, 255, 0.55)';
+    const maxWidth = right - left - 32;
+    const lines = ctx.measureText(text).width <= maxWidth
+      ? [text]
+      : [text.slice(0, text.indexOf(' to ')), text.slice(text.indexOf(' to ') + 1)];
+    const cx = (left + right) / 2;
+    const lineHeight = 20;
+    let y = bottom - 24 - (lines.length - 1) * lineHeight;
+    lines.forEach((line) => {
+      ctx.fillText(line, cx, y);
+      y += lineHeight;
+    });
+    ctx.restore();
   }
 
   // keep the css grid aligned with the artwork origin at a quiet density
@@ -731,15 +854,7 @@
     const labelWidth = parseFloat(width);
     const labelHeight = inside ? size : labelFullHeight;
 
-    // the tools drop-down may reach down over the label; the label then
-    // steps aside (fades, never moves) until the drop-down folds away
-    let covered = false;
-    if (mode !== 'idle' && !dom.toolsDrop.hidden) {
-      const drop = dom.toolsDrop.getBoundingClientRect();
-      covered = x < drop.right + 4 && x + labelWidth > drop.left - 4 &&
-        y < drop.bottom + 4 && y + labelHeight > drop.top - 4;
-    }
-    dom.canvasLabel.dataset.covered = String(covered);
+    dom.canvasLabel.dataset.covered = 'false';
   }
 
 
@@ -889,6 +1004,12 @@
   }
 
   function setSelection(ids, options = {}) {
+    // selecting (from the layers panel, a paste…) pauses drawing (one tap
+    // on the bar's emoji resumes) and turns place anywhere into place &
+    // move; place & move simply selects
+    if (ids.length && mode === 'draw') suspendPlacing();
+    else if (ids.length && mode === 'place' && placing.anywhere) setPlaceAnywhere(false);
+    if (preview.kind && (ids.length !== selection.ids.size || ids.some((id) => !selection.ids.has(id)))) cancelPreview();
     selection.ids = new Set(ids);
     // every selection is fully editable (move, resize, rotate, menu); the
     // options argument is kept for older callers
@@ -993,9 +1114,11 @@
 
   function noteInputType(pointerType) {
     const next = pointerType === 'mouse' ? 'box' : 'shape';
+    document.body.dataset.input = next === 'box' ? 'mouse' : 'touch';
     if (next === outlineStyle) return;
     outlineStyle = next;
     requestRender();
+    if (tour.step) updateTutorial(); // its words follow the input in use
   }
 
   // drawn on the stage after the artwork; never part of an export
@@ -1007,19 +1130,28 @@
     const h = handlePositions();
     if (!h) return;
     const f = h.frame;
-    const accent = '0, 113, 227';
+    const accent = '114, 158, 228'; // the deeper jellyfish blue (--jelly-deep): readable on light and dark
     ctx.save();
     ctx.translate(f.cx, f.cy);
     ctx.rotate(f.angle);
-    // a soft white halo under the blue line keeps it visible on dark
-    // backgrounds (black by default); on light ones it simply disappears
-    const halo = 'rgba(255, 255, 255, 0.4)';
+    // three tones, so it reads on any background: a hairline dark edge
+    // (light backgrounds), a thin soft white band (dark, saturated or blue
+    // backgrounds) and the blue line itself. 0.0.6 makes all three lighter:
+    // about 4px in all, where 0.0.5's was 6.5px
+    const edge = 'rgba(15, 20, 25, 0.24)';
+    const halo = 'rgba(255, 255, 255, 0.72)';
+    const underlay = (width) => {
+      ctx.lineWidth = width + 1.25;
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      ctx.lineWidth = width;
+      ctx.strokeStyle = halo;
+      ctx.stroke();
+    };
     roundedRect(ctx, -f.w / 2, -f.h / 2, f.w, f.h, 8);
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = halo;
-    ctx.stroke();
+    if (selection.editing) underlay(3.25);
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = selection.editing ? `rgba(${accent}, 0.9)` : `rgba(${accent}, 0.55)`;
+    ctx.strokeStyle = selection.editing ? `rgb(${accent})` : `rgba(${accent}, 0.55)`;
     if (!selection.editing) ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
@@ -1029,20 +1161,23 @@
       ctx.beginPath();
       ctx.moveTo(0, -f.h / 2);
       ctx.lineTo(0, -f.h / 2 - ROTATE_HANDLE_OFFSET + HANDLE_DOT);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = halo;
-      ctx.stroke();
+      underlay(3.25);
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `rgba(${accent}, 0.9)`;
+      ctx.strokeStyle = `rgb(${accent})`;
       ctx.stroke();
+      // the handles: small white dots with a blue ring and a soft shadow
+      // (the touch target around them stays generous, HANDLE_RADIUS)
       [[0, -f.h / 2 - ROTATE_HANDLE_OFFSET], [f.w / 2, f.h / 2]].forEach(([x, y]) => {
         ctx.beginPath();
         ctx.arc(x, y, HANDLE_DOT, 0, Math.PI * 2);
         ctx.fillStyle = '#FFFFFF';
-        ctx.shadowColor = 'rgba(15, 20, 25, 0.25)';
-        ctx.shadowBlur = 4;
+        ctx.shadowColor = 'rgba(15, 20, 25, 0.4)';
+        ctx.shadowBlur = 3;
+        ctx.shadowOffsetY = 0.5;
         ctx.fill();
         ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.lineWidth = 1.75;
         ctx.stroke();
       });
     }
@@ -1052,14 +1187,14 @@
   // shape outline: the emoji's silhouette, grown by a few pixels, minus the
   // silhouette itself, leaves a ring that hugs the glyph. built in device
   // pixels on a scratch canvas and cached while nothing changes.
-  const OUTLINE_WIDTH = 3;          // css px
+  const OUTLINE_WIDTH = 2.5;        // css px (3 until 0.0.5)
   const OUTLINE_MAX_PIXELS = 1400;  // device px; larger rings are drawn scaled
   const outlineCache = new Map();
   const outlineMask = document.createElement('canvas');
 
   function drawShapeOutlines(ctx) {
     // white while selected, blue only while it is being moved, resized or rotated
-    const color = transform ? 'rgba(0, 113, 227, 1)' : '#FFFFFF';
+    const color = transform ? 'rgba(114, 158, 228, 1)' : '#FFFFFF'; // --jelly-deep
     selectedObjects().forEach((object) => {
       const sx = object.x * view.scale + view.tx;
       const sy = object.y * view.scale + view.ty;
@@ -1068,10 +1203,23 @@
       const w = ring.width / ring.ratio;
       const h = ring.height / ring.ratio;
       ctx.save();
-      // the white ring gets a dark shadow; the blue one (while moving) a
-      // white halo, so either stands out on dark and light backgrounds
-      ctx.shadowColor = transform ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 20, 25, 0.35)';
-      ctx.shadowBlur = transform ? 4 : 6;
+      // the white ring gets a dark shadow. the blue one (while moving) is
+      // drawn twice, over a white glow and then a dark one, so it stands
+      // out on dark, light, saturated and blue backgrounds alike
+      if (transform) {
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.95)';
+        ctx.shadowBlur = 5;
+        ctx.drawImage(ring, sx - w / 2, sy - h / 2, w, h);
+        ctx.shadowColor = 'rgba(15, 20, 25, 0.5)';
+        ctx.shadowBlur = 2;
+      } else {
+        // a crisp dark edge (white backgrounds), then the soft shadow
+        ctx.shadowColor = 'rgba(15, 20, 25, 0.6)';
+        ctx.shadowBlur = 2;
+        ctx.drawImage(ring, sx - w / 2, sy - h / 2, w, h);
+        ctx.shadowColor = 'rgba(15, 20, 25, 0.22)';
+        ctx.shadowBlur = 5;
+      }
       ctx.drawImage(ring, sx - w / 2, sy - h / 2, w, h);
       ctx.restore();
     });
@@ -1306,7 +1454,7 @@
 
   function pasteClipboard() {
     if (!clipboard || clipboard.objects.length === 0) return false;
-    if (mode !== 'idle') setMode('idle');
+    suspendPlacing(); // the pasted emoji are selected, so placing waits
     clipboard.pastes += 1;
     const shift = clipboard.offset * clipboard.pastes;
     const groupIds = new Map();
@@ -1415,48 +1563,182 @@
     commit({ type: 'set-groups', label: 'ungroup', changes });
   }
 
-  // the menu shows its main rows, or (after 🪞) the mirror row in their place
+  /* the speech bubble (0.0.6)
+     ------------------------------------------------------------------------
+     one bubble of actions for the selection, opening beside it with a soft
+     pointer toward it. a vertical list, roomy rows, each with a small
+     emoji scene showing what the action does. related actions (mirror,
+     make a reflection, repeat, arrange, line up, space evenly) replace the
+     bubble's contents, with ‹ back; switching views never writes history.
+     only actions that would do something are listed.
+
+     it opens from the bubble button at the selection's corner (always
+     reachable, even for an emoji completely covered by others) or by
+     tapping the selection again where nothing else overlaps it.
+     ======================================================================== */
+
   let menuView = 'main';
 
-  function updateObjectMenu() {
-    const any = selection.ids.size > 0;
-    const show = {
-      duplicate: any,
-      mirror: any,
-      delete: any,
-      'mirror-back': true,
-      'mirror-x': any,
-      'mirror-y': any,
-      group: selectedUnitCount() >= 2,
-      ungroup: selectedObjects().some((o) => o.groupId),
-      front: Boolean(stackingOrder('front')),
-      forward: Boolean(stackingOrder('forward')),
-      backward: Boolean(stackingOrder('backward')),
-      back: Boolean(stackingOrder('back')),
-    };
-    dom.menuButtons.forEach((button) => { button.hidden = !show[button.dataset.menu]; });
-    dom.menuRows.forEach((row) => {
-      const mirrorRow = row.classList.contains('object-menu__row--mirror');
-      const inView = menuView === 'mirror' ? mirrorRow : !mirrorRow;
-      row.hidden = !inView || ![...row.children].some((b) => !b.hidden);
+  // a little scene: emoji placed in a 56 × 40 box. each item is
+  // [emoji, x, y, size, options] with options { r: degrees, fx, fy: -1 to
+  // flip, z, o: opacity }; extras are plain spans (lines, arrows, boxes)
+  function artScene(items, extras = '') {
+    const parts = items.map(([e, x, y, size, opt = {}]) => {
+      const t = `translate(-50%, -50%) rotate(${opt.r || 0}deg) scale(${opt.fx || 1}, ${opt.fy || 1})`;
+      return `<i style="left:${x}px;top:${y}px;font-size:${size}px;transform:${t};z-index:${opt.z || 1};opacity:${opt.o === undefined ? 1 : opt.o}">${e}</i>`;
     });
+    return `<span class="art" aria-hidden="true">${extras}${parts.join('')}</span>`;
+  }
+  const artLine = (cls, style) => `<b class="art__${cls}" style="${style}"></b>`;
+  // small drawn arrows (text arrows like ⇈ are missing from many fonts)
+  const ARROWS = {
+    '→': 'M2 6h8M6.5 2.5 10 6 6.5 9.5',
+    '↑': 'M6 10.5V2M2.5 5.5 6 2l3.5 3.5',
+    '↓': 'M6 1.5V10M2.5 6.5 6 10l3.5-3.5',
+    '⇈': 'M2.5 5.5 6 2l3.5 3.5M2.5 10 6 6.5 9.5 10',
+    '⇊': 'M2.5 2 6 5.5 9.5 2M2.5 6.5 6 10l3.5-3.5',
+    '⇅': 'M4 10.5V2M1.5 4.5 4 2l2.5 2.5M8 1.5V10M5.5 7.5 8 10l2.5-2.5',
+    '·': 'M6 6h0',
+  };
+  const artSym = (text, x, y) => `<svg class="art__sym" style="left:${x}px;top:${y}px" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="${ARROWS[text] || ''}"/></svg>`;
+
+  // the selection's own emoji (its topmost) for scenes about "this emoji"
+  function bubbleEmoji() {
+    const objects = selectedObjects();
+    return objects.length ? objects[objects.length - 1].emoji : '🪼';
+  }
+
+  // the scenes. directional actions use 👉 / 👆 (unmistakably one-sided)
+  // rather than the selected emoji, which may look the same both ways
+  function bubbleArt(id) {
+    const S = bubbleEmoji();
+    const ring = (n, r, size, turn) => Array.from({ length: n }, (_, k) => {
+      const a = (k / n) * Math.PI * 2 - Math.PI / 2;
+      return [S, 28 + Math.cos(a) * r, 20 + Math.sin(a) * r, size, turn ? { r: (k / n) * 360 } : {}];
+    });
+    switch (id) {
+      case 'duplicate': return artScene([[S, 22, 17, 20, { o: 0.55 }], [S, 34, 24, 20, { z: 2 }]]);
+      case 'mirror': return artScene([['👉', 14, 20, 18], ['👉', 42, 20, 18, { fx: -1 }]], artSym('→', 28, 20));
+      case 'reflect': return artScene([['👉', 16, 20, 18], ['👉', 40, 20, 18, { fx: -1 }]], artLine('vdash', 'left:28px;top:4px;height:32px'));
+      case 'repeat': return artScene([[S, 9, 20, 13], [S, 22, 20, 13], [S, 35, 20, 13], [S, 48, 20, 13]]);
+      case 'arrange': return artScene([['🟦', 22, 16, 20], [S, 34, 24, 18, { z: 2 }]], artSym('⇅', 50, 20));
+      case 'group': return artScene([[S, 20, 20, 16], ['🌸', 37, 20, 16]], artLine('box', 'left:7px;top:6px;width:42px;height:28px'));
+      case 'ungroup': return artScene([[S, 15, 20, 15], ['🌸', 41, 20, 15]], artLine('box', 'left:4px;top:9px;width:22px;height:22px') + artLine('box', 'left:30px;top:9px;width:22px;height:22px'));
+      case 'delete': return artScene([['🗑️', 28, 20, 22]]);
+      case 'mirror-x': return artScene([['👉', 14, 20, 18, { o: 0.4 }], ['👉', 42, 20, 18, { fx: -1 }]], artSym('→', 28, 20));
+      case 'mirror-y': return artScene([['👆', 14, 20, 18, { o: 0.4 }], ['👆', 42, 20, 18, { fy: -1 }]], artSym('→', 28, 20));
+      case 'reflect-x': return artScene([['👉', 16, 20, 18], ['👉', 40, 20, 18, { fx: -1 }]], artLine('vdash', 'left:28px;top:4px;height:32px'));
+      case 'reflect-y': return artScene([['👆', 28, 10, 15], ['👆', 28, 30, 15, { fy: -1 }]], artLine('hdash', 'left:14px;top:20px;width:28px'));
+      case 'repeat-line': return artScene([[S, 9, 20, 13], [S, 22, 20, 13], [S, 35, 20, 13], [S, 48, 20, 13]]);
+      case 'repeat-grid': return artScene([[S, 14, 11, 12], [S, 28, 11, 12], [S, 42, 11, 12], [S, 14, 29, 12], [S, 28, 29, 12], [S, 42, 29, 12]]);
+      case 'repeat-around': return artScene(ring(6, 13, 10, false), artSym('·', 28, 20));
+      case 'forward': return artScene([['🟦', 22, 20, 20, { z: 2 }], [S, 34, 20, 18, { z: 3 }]], artSym('↑', 50, 20));
+      case 'backward': return artScene([['🟦', 22, 20, 20, { z: 2 }], [S, 34, 20, 18, { z: 1 }]], artSym('↓', 50, 20));
+      case 'front': return artScene([['🟪', 16, 20, 18, { z: 1 }], ['🟦', 26, 20, 18, { z: 2 }], [S, 36, 20, 18, { z: 3 }]], artSym('⇈', 51, 20));
+      case 'back': return artScene([['🟪', 16, 20, 18, { z: 2 }], ['🟦', 26, 20, 18, { z: 3 }], [S, 36, 20, 18, { z: 1 }]], artSym('⇊', 51, 20));
+      case 'lineup': return artScene([['🔴', 14, 9, 10], ['🟡', 18, 21, 16], ['🔵', 16, 33, 12]], artSym('→', 30, 21)) ;
+      case 'spacing': return artScene([['🔴', 8, 20, 10], ['🟡', 26, 20, 16], ['🔵', 46, 20, 12]]);
+      case 'align-left': return artScene([['🔴', 15, 8, 10], ['🟡', 18, 20, 16], ['🔵', 16, 32, 12]], artLine('vguide', 'left:10px;top:2px;height:36px'));
+      case 'align-center': return artScene([['🔴', 28, 8, 10], ['🟡', 28, 20, 16], ['🔵', 28, 32, 12]], artLine('vguide', 'left:28px;top:2px;height:36px'));
+      case 'align-right': return artScene([['🔴', 41, 8, 10], ['🟡', 38, 20, 16], ['🔵', 40, 32, 12]], artLine('vguide', 'left:46px;top:2px;height:36px'));
+      case 'align-top': return artScene([['🔴', 13, 10, 10], ['🟡', 28, 13, 16], ['🔵', 43, 11, 12]], artLine('hguide', 'left:4px;top:5px;width:48px'));
+      case 'align-middle': return artScene([['🔴', 13, 20, 10], ['🟡', 28, 20, 16], ['🔵', 43, 20, 12]], artLine('hguide', 'left:4px;top:20px;width:48px'));
+      case 'align-bottom': return artScene([['🔴', 13, 30, 10], ['🟡', 28, 27, 16], ['🔵', 43, 29, 12]], artLine('hguide', 'left:4px;top:35px;width:48px'));
+      case 'space-x': return artScene([['🔴', 9, 20, 10], ['🟡', 27, 20, 16], ['🔵', 46, 20, 12]], artLine('tick', 'left:16px;top:28px;width:6px') + artLine('tick', 'left:33px;top:28px;width:6px'));
+      case 'space-y': return artScene([['🔴', 28, 5, 9], ['🟡', 28, 20, 13], ['🔵', 28, 35, 10]], artLine('vtick', 'left:38px;top:9px;height:5px') + artLine('vtick', 'left:38px;top:27px;height:5px'));
+      default: return artScene([]);
+    }
+  }
+
+  const BUBBLE_TITLES = {
+    mirror: 'mirror', reflect: 'make a reflection', repeat: 'repeat', arrange: 'arrange',
+    lineup: 'line up', spacing: 'space evenly',
+  };
+
+  // what each view lists: [action, label, opens another view?]
+  function bubbleItems(view) {
+    const units = selectedUnitCount();
+    const can = (action) => Boolean(stackingOrder(action));
+    const grouped = selectedObjects().some((o) => o.groupId);
+    switch (view) {
+      case 'mirror':
+        return [['mirror-x', 'flip side to side'], ['mirror-y', 'flip upside down']];
+      case 'reflect':
+        return [['reflect-x', 'side by side'], ['reflect-y', 'above and below']];
+      case 'repeat':
+        return [['repeat-line', 'in a line'], ['repeat-grid', 'in a grid'], ['repeat-around', 'around a point']];
+      case 'arrange':
+        return [
+          can('forward') && ['forward', 'bring forward'],
+          can('backward') && ['backward', 'send backward'],
+          can('front') && ['front', 'bring to front'],
+          can('back') && ['back', 'send to back'],
+          units >= 2 && ['lineup', 'line up', true],
+          units >= 3 && ['spacing', 'space evenly', true],
+        ].filter(Boolean);
+      case 'lineup':
+        return [['align-left', 'left edges'], ['align-center', 'centers'], ['align-right', 'right edges'],
+          ['align-top', 'tops'], ['align-middle', 'middles'], ['align-bottom', 'bottoms']];
+      case 'spacing':
+        return [['space-x', 'side to side'], ['space-y', 'top to bottom']];
+      default: {
+        const arrangeable = ['forward', 'backward', 'front', 'back'].some(can) || units >= 2;
+        return [
+          ['duplicate', 'duplicate'],
+          ['mirror', 'mirror', true],
+          ['reflect', 'make a reflection', true],
+          ['repeat', 'repeat', true],
+          arrangeable && ['arrange', 'arrange', true],
+          units >= 2 && ['group', 'group'],
+          grouped && ['ungroup', 'ungroup'],
+          ['delete', 'delete'],
+        ].filter(Boolean);
+      }
+    }
+  }
+
+  const BACK_OF = { lineup: 'arrange', spacing: 'arrange' };
+
+  function updateObjectMenu() {
+    if (!selection.ids.size) return;
+    const items = bubbleItems(menuView);
+    const tiles = menuView === 'lineup';
+    let html = '';
+    if (menuView !== 'main') {
+      html += `<div class="bubble__head"><button class="bubble__back" type="button" data-menu="back" aria-label="back">` +
+        `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="14 6 8 12 14 18"/></svg></button>` +
+        `<span class="bubble__title">${BUBBLE_TITLES[menuView] || ''}</span></div>`;
+    }
+    html += `<div class="bubble__list${tiles ? ' bubble__list--tiles' : ''}">`;
+    items.forEach(([action, label, opens]) => {
+      html += `<button class="bubble__item${action === 'delete' ? ' bubble__item--delete' : ''}" type="button" role="menuitem" data-menu="${action}" data-name="${label}" aria-label="${label}">` +
+        bubbleArt(action) + `<span class="bubble__label">${label}</span>` +
+        (opens ? '<svg class="icon bubble__more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="10 7 15 12 10 17"/></svg>' : '') +
+        '</button>';
+    });
+    html += '</div>';
+    dom.bubbleBody.innerHTML = html;
     dom.objectMenu.dataset.view = menuView;
   }
 
   // switching views is interface only: no history step
   function setMenuView(view) {
+    const focused = dom.objectMenu.contains(document.activeElement);
     menuView = view;
     updateObjectMenu();
     positionObjectMenu();
-    const first = dom.objectMenu.querySelector('.object-menu__row:not([hidden]) .menu-button:not([hidden])');
-    if (first && dom.objectMenu.contains(document.activeElement)) first.focus();
+    if (focused) {
+      const first = dom.objectMenu.querySelector('.bubble__item, .bubble__back');
+      if (first) first.focus();
+    }
   }
 
   function openObjectMenu() {
-    if (!selection.editing || selection.ids.size === 0) return;
+    if (!selection.editing || selection.ids.size === 0 || preview.kind) return;
     menuView = 'main';
     updateObjectMenu();
     menuOpen = true;
+    dom.bubbleTrigger.setAttribute('aria-expanded', 'true');
     showAnimated(dom.objectMenu);
     positionObjectMenu();
   }
@@ -1464,48 +1746,156 @@
   function closeObjectMenu() {
     if (!menuOpen) return false;
     menuOpen = false;
+    dom.bubbleTrigger.setAttribute('aria-expanded', 'false');
     hideAnimated(dom.objectMenu);
     return true;
   }
 
-  // above the selection when there is room, otherwise below; inside the viewport
-  function positionObjectMenu() {
+  // the selection's bounds on screen (with room for its handles)
+  function selectionScreenBounds() {
     const f = frameOnScreen();
-    if (!f) return;
+    if (!f) return null;
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => fromFrameLocal(f, sx * f.w / 2, sy * f.h / 2));
-    const top = Math.min(...corners.map((p) => p.y)) - (selection.editing ? ROTATE_HANDLE_OFFSET + HANDLE_DOT : 0);
-    const bottom = Math.max(...corners.map((p) => p.y));
-    const menuWidth = dom.objectMenu.offsetWidth;
-    const menuHeight = dom.objectMenu.offsetHeight;
-    const margin = 8;
-    const gap = 10;
-    const topLimit = dom.toolsBar.getBoundingClientRect().bottom + margin;
-    let y = top - gap - menuHeight;
-    if (y < topLimit) y = bottom + gap + HANDLE_DOT;
-    y = Math.min(Math.max(y, margin), viewportHeight - menuHeight - margin);
-    const x = Math.min(Math.max(f.cx - menuWidth / 2, margin), viewportWidth - menuWidth - margin);
-    dom.objectMenu.style.left = Math.round(x) + 'px';
-    dom.objectMenu.style.top = Math.round(y) + 'px';
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    return {
+      left: Math.min(...xs), right: Math.max(...xs),
+      top: Math.min(...ys) - (selection.editing ? ROTATE_HANDLE_OFFSET + HANDLE_DOT : 0),
+      bottom: Math.max(...ys) + HANDLE_DOT,
+      cx: f.cx, cy: f.cy,
+    };
+  }
+
+  // the space the bubble may use: inside the safe area, under the top
+  // controls and above the timeline (and the placing bar)
+  function bubbleLimits() {
+    const margin = 10;
+    let top = safe.top + margin;
+    [dom.cornerBar, dom.toolsBar].forEach((el) => { top = Math.max(top, el.getBoundingClientRect().bottom + margin); });
+    let bottom = Math.min(visibleBottom(), dom.timelineBar.getBoundingClientRect().top) - margin;
+    if (!dom.placerBar.hidden) bottom = Math.min(bottom, dom.placerBar.getBoundingClientRect().top - margin);
+    return { left: safe.left + margin, right: viewportWidth - safe.right - margin, top, bottom: Math.max(top + 120, bottom) };
+  }
+
+  // beside the selection (right, else left), else below or above it, else
+  // wherever there is most room; the pointer always aims at the selection
+  function positionObjectMenu() {
+    const b = selectionScreenBounds();
+    if (!b) return;
+    const menu = dom.objectMenu;
+    const L = bubbleLimits();
+    menu.style.maxHeight = Math.round(L.bottom - L.top) + 'px';
+    const w = menu.offsetWidth;
+    let h = menu.offsetHeight;
+    const gap = 16; // the pointer lives in this gap
+    const room = {
+      right: L.right - b.right - gap,
+      left: b.left - L.left - gap,
+      below: L.bottom - b.bottom - gap,
+      above: b.top - L.top - gap,
+    };
+    // beside it when it fits whole; otherwise below or above, shortened to
+    // the room there (the list scrolls) rather than covering the selection;
+    // over it only when the selection leaves no usable room anywhere
+    const MIN_HEIGHT = 176;
+    let side;
+    let height = h;
+    if (room.right >= w) side = 'right';
+    else if (room.left >= w) side = 'left';
+    else if (room.below >= h) side = 'below';
+    else if (room.above >= h) side = 'above';
+    else if (Math.max(room.below, room.above) >= MIN_HEIGHT) {
+      side = room.below >= room.above ? 'below' : 'above';
+      height = Math.floor(room[side]);
+      menu.style.maxHeight = height + 'px';
+    } else {
+      side = room.below >= room.above ? 'below' : 'above';
+    }
+    const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+    let x;
+    let y;
+    if (side === 'right' || side === 'left') {
+      x = side === 'right' ? b.right + gap : b.left - gap - w;
+      x = clamp(x, L.left, L.right - w);
+      y = clamp(b.cy - h / 2, L.top, L.bottom - h);
+    } else {
+      y = side === 'below' ? b.bottom + gap : b.top - gap - height;
+      y = clamp(y, L.top, L.bottom - height);
+      x = clamp(b.cx - w / 2, L.left, L.right - w);
+    }
+    h = height;
+    // the pointer: on the edge facing the selection, aimed at its center
+    const tailX = clamp(b.cx - x, 24, w - 24);
+    const tailY = clamp(b.cy - y, 24, h - 24);
+    menu.dataset.side = side;
+    menu.style.setProperty('--tail-x', Math.round(tailX) + 'px');
+    menu.style.setProperty('--tail-y', Math.round(tailY) + 'px');
+    menu.style.left = Math.round(x) + 'px';
+    menu.style.top = Math.round(y) + 'px';
+  }
+
+  // the bubble button: just outside the selection's upper right corner,
+  // clear of the handles; shown whenever a selection can take actions
+  function positionBubbleTrigger() {
+    const button = dom.bubbleTrigger;
+    const show = selection.editing && selection.ids.size > 0 && !timeline.open &&
+      selectionEditable() && !preview.kind && !transform;
+    if (!show) {
+      if (!button.hidden) button.hidden = true;
+      return;
+    }
+    const b = selectionScreenBounds();
+    if (!b) return;
+    const size = 34;
+    const L = { left: safe.left + 6, right: viewportWidth - safe.right - 6, top: safe.top + 6, bottom: visibleBottom() - 6 };
+    const x = Math.min(Math.max(b.right + 6, L.left), L.right - size);
+    const y = Math.min(Math.max(b.top + ROTATE_HANDLE_OFFSET + HANDLE_DOT - size - 6, L.top), L.bottom - size);
+    if (button.hidden) button.hidden = false;
+    button.style.left = Math.round(x) + 'px';
+    button.style.top = Math.round(y) + 'px';
+  }
+
+  function onBubbleTriggerClick() {
+    if (menuOpen) closeObjectMenu();
+    else {
+      closePanel();
+      openObjectMenu();
+    }
   }
 
   function onObjectMenuClick(event) {
     const button = event.target.closest('[data-menu]');
     if (!button) return;
     const action = button.dataset.menu;
-    // 🪞 opens the mirror view in the same card; ‹ returns. neither changes
-    // the artwork. the mirror buttons keep the view open, so ↔️ and ↕️ can be
-    // combined or undone by tapping again.
-    if (action === 'mirror') {
-      setMenuView('mirror');
+    if (action === 'back') {
+      setMenuView(BACK_OF[menuView] || 'main');
       return;
     }
-    if (action === 'mirror-back') {
-      setMenuView('main');
+    if (['mirror', 'reflect', 'repeat', 'arrange', 'lineup', 'spacing'].includes(action)) {
+      setMenuView(action);
       return;
     }
-    showCaption(button.dataset.name, button);
+    // (repeat and reflection open their own sheet, titled: no caption)
+    if (!/^(repeat|reflect)-/.test(action)) showCaption(button.dataset.name, button);
+    // actions that keep the bubble open, so they can be tried again or combined
     if (action === 'mirror-x' || action === 'mirror-y') {
       mirrorSelection(action === 'mirror-x' ? 'x' : 'y');
+      positionObjectMenu();
+      return;
+    }
+    if (['front', 'forward', 'backward', 'back'].includes(action)) {
+      applyStacking(action);
+      updateObjectMenu();
+      positionObjectMenu();
+      return;
+    }
+    if (action.startsWith('align-')) {
+      lineUpSelection(action.slice(6));
+      positionObjectMenu();
+      return;
+    }
+    if (action === 'space-x' || action === 'space-y') {
+      spaceSelectionEvenly(action === 'space-x' ? 'x' : 'y');
       positionObjectMenu();
       return;
     }
@@ -1514,8 +1904,1224 @@
     else if (action === 'duplicate') duplicateSelection();
     else if (action === 'group') groupSelection();
     else if (action === 'ungroup') ungroupSelection();
-    else applyStacking(action);
+    else if (action === 'reflect-x' || action === 'reflect-y') startReflection(action === 'reflect-x' ? 'x' : 'y');
+    else if (action.startsWith('repeat-')) startRepeat(action.slice(7));
   }
+
+
+  /* 7e. making things: previews, drawing, repeat, reflection, line up
+     ------------------------------------------------------------------------
+     drawing, repeat and make a reflection all show their result first, as a
+     preview: copies that live only here (preview.objects), drawn over the
+     artwork on the stage but never in the document, so they are never
+     saved, exported, thumbnailed or written to history. the adjust sheet
+     above the timeline changes them live; keep it commits everything as
+     one 'add-objects' step (one undo), cancel leaves the artwork as it was.
+     leaving the tool any other way (undo, another tool, the timeline,
+     another project, escape, a different selection) cancels: an unfinished
+     preview is never kept silently.
+
+     line up and space evenly move the selection directly, one
+     'transform-objects' step each.
+     ======================================================================== */
+
+  const MAX_MADE = 150;      // the most emoji one drawing or repeat makes
+  const HANDLE_HIT = 26;     // screen px around a preview handle
+
+  const preview = {
+    kind: null,       // 'draw', 'repeat' or 'reflect'
+    state: null,      // the tool's settings
+    objects: [],      // the result, outside the document
+    handle: null,     // a handle being dragged
+    controls: [],     // the sheet's live controls
+  };
+
+  function openPreview(kind, state) {
+    closeObjectMenu();
+    closePanel();
+    preview.kind = kind;
+    preview.state = state;
+    preview.handle = null;
+    document.body.dataset.preview = 'true';
+    buildAdjustSheet();
+    refreshPreview();
+    showAnimated(dom.adjustBar);
+    revealPreview();
+  }
+
+  // the view glides (never zooms) so the result sits clear of the sheet
+  // and the top controls; a result too tall for the room keeps its top
+  // in view. the view is not the document: nothing is recorded
+  function revealPreview() {
+    if (!preview.kind) return;
+    const shown = preview.objects.concat(preview.kind === 'draw' ? [] : preview.state.sources);
+    if (!shown.length) return;
+    const b = boundsOf(shown);
+    const top = worldToScreen(b.minX, b.minY);
+    const bottom = worldToScreen(b.maxX, b.maxY);
+    const sheet = dom.adjustBar.querySelector('.adjust');
+    const roomTop = safe.top + 72;
+    const roomBottom = viewportHeight - (viewportHeight - dom.adjustBar.getBoundingClientRect().bottom) - sheet.offsetHeight - 16;
+    const roomLeft = 12;
+    const roomRight = viewportWidth - 12;
+    let dy = 0;
+    if (bottom.y > roomBottom) dy = Math.max(roomBottom - bottom.y, roomTop - top.y);
+    else if (top.y < roomTop) dy = Math.min(roomTop - top.y, roomBottom - bottom.y);
+    let dx = 0;
+    if (bottom.x - top.x <= roomRight - roomLeft) {
+      if (bottom.x > roomRight) dx = roomRight - bottom.x;
+      else if (top.x < roomLeft) dx = roomLeft - top.x;
+    }
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    glideViewBy(dx, dy);
+  }
+
+  function glideViewBy(dx, dy) {
+    cancelViewAnimation();
+    const from = { tx: view.tx, ty: view.ty };
+    if (reducedMotion.matches) {
+      panBy(dx, dy);
+      return;
+    }
+    const start = performance.now();
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 320);
+      view.tx = from.tx + dx * ease(t);
+      view.ty = from.ty + dy * ease(t);
+      requestRender();
+      viewAnimation = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    viewAnimation = requestAnimationFrame(step);
+  }
+
+  function refreshPreview() {
+    if (!preview.kind) return;
+    preview.objects = PREVIEW_TOOLS[preview.kind].build(preview.state);
+    syncAdjustSheet();
+    requestRender();
+  }
+
+  function closePreview() {
+    if (!preview.kind) return false;
+    preview.kind = null;
+    preview.state = null;
+    preview.objects = [];
+    preview.handle = null;
+    preview.controls = [];
+    document.body.dataset.preview = 'false';
+    hideAnimated(dom.adjustBar);
+    requestRender();
+    return true;
+  }
+
+  const cancelPreview = closePreview;
+
+  function keepPreview() {
+    const kind = preview.kind;
+    if (!kind) return;
+    const tool = PREVIEW_TOOLS[kind];
+    const state = preview.state;
+    const objects = preview.objects.map((o) => ({ ...o, order: nextOrder++, createdAt: Date.now() }));
+    closePreview();
+    if (!objects.length) return;
+    const index = tool.insertIndex(state);
+    commit({ type: 'add-objects', label: kind, objects, indices: objects.map((o, k) => index + k) });
+    tool.after(state, objects);
+  }
+
+  // the adjust sheet: a title, maybe a hint, a few controls, cancel / keep it
+  function buildAdjustSheet() {
+    const tool = PREVIEW_TOOLS[preview.kind];
+    const state = preview.state;
+    dom.adjustTitle.textContent = tool.title(state);
+    dom.adjustArt.innerHTML = tool.art(state);
+    dom.adjustHint.textContent = tool.hint ? tool.hint(state) : '';
+    dom.adjustControls.innerHTML = '';
+    preview.controls = tool.controls(state).map((c) => {
+      const el = c.type === 'range' ? rangeControl(c) : choiceControl(c);
+      dom.adjustControls.append(el.root);
+      return el;
+    });
+  }
+
+  function syncAdjustSheet() {
+    preview.controls.forEach((el) => el.sync());
+    if (preview.kind) {
+      const tool = PREVIEW_TOOLS[preview.kind];
+      const hint = tool.hint ? tool.hint(preview.state) : '';
+      if (dom.adjustHint.textContent !== hint) dom.adjustHint.textContent = hint;
+    }
+  }
+
+  // a number: its words and value, then − slider +
+  function rangeControl(c) {
+    const root = document.createElement('div');
+    root.className = 'adjust-range';
+    const id = 'adjust-' + c.id;
+    root.innerHTML = `<label class="adjust-range__label" for="${id}"><span>${c.label}</span><span class="adjust-range__value"></span></label>` +
+      `<button class="adjust-step" type="button" aria-label="less">−</button>` +
+      `<input id="${id}" type="range" min="${c.min}" max="${c.max}" step="${c.step || 1}">` +
+      `<button class="adjust-step" type="button" aria-label="more">+</button>`;
+    const input = root.querySelector('input');
+    const value = root.querySelector('.adjust-range__value');
+    const [less, more] = root.querySelectorAll('.adjust-step');
+    const max = () => (typeof c.max === 'function' ? c.max() : c.max);
+    const set = (v) => {
+      const clamped = Math.min(max(), Math.max(c.min, v));
+      c.set(clamped);
+      refreshPreview();
+    };
+    input.addEventListener('input', () => set(Number(input.value)));
+    less.addEventListener('click', () => set(c.get() - (c.step || 1)));
+    more.addEventListener('click', () => set(c.get() + (c.step || 1)));
+    const sync = () => {
+      input.max = String(max());
+      const v = c.get();
+      if (Number(input.value) !== v) input.value = String(v);
+      const text = c.format ? c.format(v) : String(v);
+      if (value.innerHTML !== text) value.innerHTML = text;
+    };
+    return { root, sync };
+  }
+
+  // a choice between ways, each with its own small scene
+  function choiceControl(c) {
+    const root = document.createElement('div');
+    root.className = 'adjust-choice';
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', c.label);
+    c.options.forEach((option) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.value = option.value;
+      button.innerHTML = option.art + `<span>${option.label}</span>`;
+      button.addEventListener('click', () => {
+        c.set(option.value);
+        refreshPreview();
+      });
+      root.append(button);
+    });
+    const sync = () => {
+      root.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === String(c.get()))));
+    };
+    return { root, sync };
+  }
+
+  function onAdjustClick(event) {
+    const button = event.target.closest('[data-adjust]');
+    if (!button) return;
+    if (button.dataset.adjust === 'keep') keepPreview();
+    else cancelPreview();
+  }
+
+  // copies of some emoji (in their stacking order), each changed by fn;
+  // groups are copied as new groups, so a copy keeps its composition
+  function copyObjects(sources, fn) {
+    const groupIds = new Map();
+    return sources.map((o) => {
+      const copy = { ...o, id: createId('obj'), order: 0, ...fn(o) };
+      ['flipX', 'flipY'].forEach((key) => { if (!copy[key]) delete copy[key]; });
+      if (o.groupId) {
+        if (!groupIds.has(o.groupId)) groupIds.set(o.groupId, createId('group'));
+        copy.groupId = groupIds.get(o.groupId);
+      }
+      return copy;
+    });
+  }
+
+  // the box around some emoji, as they look (rotation included)
+  function boundsOf(objects) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    objects.forEach((o) => objectCorners(o).forEach((p) => {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }));
+    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+  }
+
+  const topIndexOf = (objects) => Math.max(...objects.map((o) => findObjectIndex(o.id)));
+  const rotatePoint = (x, y, cx, cy, a) => {
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    return { x: cx + (x - cx) * cos - (y - cy) * sin, y: cy + (x - cx) * sin + (y - cy) * cos };
+  };
+
+  // the preview drawn over the artwork: slightly lighter, so it reads as
+  // "not yet", then the tool's own marks (handles, the reflection line)
+  function drawPreview(ctx, x0, y0, x1, y1) {
+    if (!preview.kind) return;
+    const scale = view.scale;
+    ctx.save();
+    ctx.globalAlpha = 0.86;
+    preview.objects.forEach((object) => {
+      const px = object.size * scale;
+      const sx = object.x * scale + view.tx;
+      const sy = object.y * scale + view.ty;
+      if (sx + px < 0 || sx - px > viewportWidth || sy + px < 0 || sy - px > viewportHeight) return;
+      drawEmoji(ctx, object, sx, sy, px);
+    });
+    ctx.restore();
+    const marks = PREVIEW_TOOLS[preview.kind].marks;
+    if (marks) marks(ctx, preview.state);
+  }
+
+  // a round handle: white ring, primary blue center
+  function drawHandle(ctx, x, y, active) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, active ? 11 : 9, 0, Math.PI * 2);
+    ctx.fillStyle = '#8BCDF2';
+    ctx.shadowColor = 'rgba(6, 10, 20, 0.5)';
+    ctx.shadowBlur = 6;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function previewHandleAt(p) {
+    const tool = PREVIEW_TOOLS[preview.kind];
+    return tool && tool.handleAt ? tool.handleAt(preview.state, p) : null;
+  }
+
+  function dragPreviewHandle(p) {
+    const tool = PREVIEW_TOOLS[preview.kind];
+    if (!tool || !tool.drag || !preview.handle) return;
+    tool.drag(preview.state, preview.handle, screenToWorld(p.x, p.y));
+    refreshPreview();
+  }
+
+  const nearScreen = (p, w, radius = HANDLE_HIT) => {
+    const s = worldToScreen(w.x, w.y);
+    return Math.hypot(p.x - s.x, p.y - s.y) <= radius;
+  };
+
+
+  /* drawing with emoji
+     ------------------------------------------------------------------------
+     with ✍︎ draw and an emoji chosen, a finger or the mouse draws on the
+     canvas (over emoji too: nothing is selected or moved). a light trace
+     follows the gesture; on release the emoji are spread along it by
+     distance (not by how fast it was drawn), and the adjust sheet offers
+     how many and whether they follow the path.
+
+     hold still at the end of a stroke (half a second) to tidy it: if it is
+     clearly a straight line, a circle or oval, or a simple shape with three
+     to six corners, it becomes that shape while you hold (the trace turns
+     blue). anything less clear keeps its own character. all local maths.
+     ======================================================================== */
+
+  const DRAW_EMOJI_KEY = 'moji.draw-emoji'; // the last emoji drawn with (localstorage)
+  const HOLD_TO_REFINE_MS = 500;
+  let stroke = null;
+
+  function readDrawEmoji() {
+    try { return localStorage.getItem(DRAW_EMOJI_KEY) || null; } catch (e) { return null; }
+  }
+
+  function writeDrawEmoji(emoji) {
+    try { localStorage.setItem(DRAW_EMOJI_KEY, emoji); } catch (e) { /* not kept */ }
+  }
+
+  function beginStroke(p) {
+    const w = screenToWorld(p.x, p.y);
+    stroke = { points: [w], last: { x: p.x, y: p.y }, length: 0, refined: null, anchor: { x: p.x, y: p.y }, timer: null, flashAt: 0 };
+    armHold();
+    requestRender();
+  }
+
+  function armHold() {
+    clearTimeout(stroke.timer);
+    stroke.timer = setTimeout(refineStroke, HOLD_TO_REFINE_MS);
+  }
+
+  function extendStroke(p) {
+    if (!stroke) return;
+    const d = Math.hypot(p.x - stroke.last.x, p.y - stroke.last.y);
+    if (d < 1.5) return;
+    // moving on after a refinement: back to freehand, the stroke continues
+    if (Math.hypot(p.x - stroke.anchor.x, p.y - stroke.anchor.y) > 10) {
+      stroke.anchor = { x: p.x, y: p.y };
+      if (stroke.refined && Math.hypot(p.x - stroke.refinedAt.x, p.y - stroke.refinedAt.y) > 16) stroke.refined = null;
+      armHold();
+    }
+    stroke.points.push(screenToWorld(p.x, p.y));
+    stroke.length += d;
+    stroke.last = { x: p.x, y: p.y };
+    requestRender();
+  }
+
+  function refineStroke() {
+    if (!stroke || stroke.refined || stroke.length < 40) return;
+    const shape = recognizeShape(stroke.points);
+    if (!shape) return;
+    stroke.refined = shape;
+    stroke.refinedAt = { ...stroke.last };
+    stroke.flashAt = performance.now();
+    const fade = () => {
+      requestRender();
+      if (stroke && performance.now() - stroke.flashAt < 600) requestAnimationFrame(fade);
+    };
+    requestAnimationFrame(fade);
+  }
+
+  function discardStroke() {
+    if (!stroke) return;
+    clearTimeout(stroke.timer);
+    stroke = null;
+    requestRender();
+  }
+
+  function endStroke(keep) {
+    if (!stroke) return;
+    const done = stroke;
+    discardStroke();
+    if (!keep) return;
+    if (done.length < 16) {
+      showCaption(usingMouse() ? 'drag to draw' : 'draw with your finger', dom.placer);
+      return;
+    }
+    openDrawing(done);
+  }
+
+  // the trace: a soft light line (blue once tidied), interface only
+  function drawStrokeTrace(ctx) {
+    if (!stroke) return;
+    const shape = stroke.refined;
+    const points = shape ? shape.points : stroke.points;
+    if (points.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    points.forEach((w, i) => {
+      const s = worldToScreen(w.x, w.y);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+    if (shape && shape.closed) ctx.closePath();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(6, 10, 20, 0.35)';
+    ctx.stroke();
+    const flash = shape ? Math.max(0, 1 - (performance.now() - stroke.flashAt) / 600) : 0;
+    ctx.lineWidth = 3 + flash * 3;
+    ctx.strokeStyle = shape ? '#8BCDF2' : 'rgba(223, 231, 244, 0.92)';
+    if (flash) {
+      ctx.shadowColor = 'rgba(139, 205, 242, 0.9)';
+      ctx.shadowBlur = 14 * flash;
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const SHAPE_WORDS = {
+    line: 'a straight line', circle: 'a circle', ellipse: 'an oval', triangle: 'a triangle',
+    rectangle: 'a rectangle', square: 'a square', polygon: 'a shape with straight sides',
+  };
+
+  // path helpers (artwork coordinates)
+  function pathLength(points, closed) {
+    let length = 0;
+    for (let i = 1; i < points.length; i += 1) length += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    if (closed && points.length > 1) length += Math.hypot(points[0].x - points[points.length - 1].x, points[0].y - points[points.length - 1].y);
+    return length;
+  }
+
+  // n points spread evenly by distance along the path, with the direction
+  // there. open paths include both ends; closed ones never repeat the start
+  function samplePath(points, n, closed) {
+    const pts = closed ? points.concat([points[0]]) : points;
+    const cumulative = [0];
+    for (let i = 1; i < pts.length; i += 1) cumulative.push(cumulative[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    const total = cumulative[cumulative.length - 1];
+    if (total <= 0) return [];
+    const at = (t) => {
+      const d = closed ? ((t % total) + total) % total : Math.min(total, Math.max(0, t));
+      let i = 1;
+      while (i < cumulative.length - 1 && cumulative[i] < d) i += 1;
+      const span = cumulative[i] - cumulative[i - 1] || 1;
+      const f = (d - cumulative[i - 1]) / span;
+      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f };
+    };
+    const step = closed ? total / n : total / Math.max(1, n - 1);
+    const look = Math.max(total * 0.004, Math.min(step * 0.35, total * 0.03));
+    const out = [];
+    for (let k = 0; k < n; k += 1) {
+      const t = k * step;
+      const p = at(t);
+      const a = at(t - look);
+      const b = at(t + look);
+      out.push({ x: p.x, y: p.y, angle: Math.atan2(b.y - a.y, b.x - a.x) });
+    }
+    return out;
+  }
+
+  // a closed shape with corners: emoji on every corner first, the rest
+  // shared along the sides by length (so a triangle stays pointed)
+  function samplePolygon(corners, n) {
+    const m = corners.length;
+    if (n < m) return samplePath(corners, n, true);
+    const lengths = corners.map((c, i) => {
+      const d = corners[(i + 1) % m];
+      return Math.hypot(d.x - c.x, d.y - c.y);
+    });
+    const total = lengths.reduce((a, b) => a + b, 0);
+    const counts = lengths.map((l) => Math.max(1, Math.round((l / total) * n)));
+    let diff = n - counts.reduce((a, b) => a + b, 0);
+    while (diff !== 0) {
+      // give or take where it matters least
+      let best = 0;
+      lengths.forEach((l, i) => {
+        const score = (l / counts[i]);
+        const bestScore = lengths[best] / counts[best];
+        if (diff > 0 ? score > bestScore : (counts[i] > 1 && score < bestScore) || counts[best] <= 1) best = i;
+      });
+      counts[best] += diff > 0 ? 1 : -1;
+      diff += diff > 0 ? -1 : 1;
+    }
+    const out = [];
+    corners.forEach((c, i) => {
+      const d = corners[(i + 1) % m];
+      const angle = Math.atan2(d.y - c.y, d.x - c.x);
+      for (let j = 0; j < counts[i]; j += 1) {
+        const f = j / counts[i];
+        out.push({ x: c.x + (d.x - c.x) * f, y: c.y + (d.y - c.y) * f, angle });
+      }
+    });
+    return out;
+  }
+
+  function resample(points, n, closed) {
+    return samplePath(points, n, closed).map(({ x, y }) => ({ x, y }));
+  }
+
+  // a light smoothing that keeps the drawing's character: each point moves
+  // a little toward its neighbours; the ends stay where they were drawn
+  function smoothPath(points, closed) {
+    if (points.length < 5) return points.slice();
+    const out = [];
+    const n = points.length;
+    for (let i = 0; i < n; i += 1) {
+      if (!closed && (i === 0 || i === n - 1)) {
+        out.push(points[i]);
+        continue;
+      }
+      let sx = 0;
+      let sy = 0;
+      let count = 0;
+      for (let k = -2; k <= 2; k += 1) {
+        let j = i + k;
+        if (closed) j = (j + n) % n;
+        else if (j < 0 || j >= n) continue;
+        const weight = k === 0 ? 2 : 1;
+        sx += points[j].x * weight;
+        sy += points[j].y * weight;
+        count += weight;
+      }
+      out.push({ x: sx / count, y: sy / count });
+    }
+    return out;
+  }
+
+  function isClosedPath(points) {
+    if (points.length < 8) return false;
+    const b = boundsOfPoints(points);
+    const diag = Math.hypot(b.w, b.h);
+    const gap = Math.hypot(points[0].x - points[points.length - 1].x, points[0].y - points[points.length - 1].y);
+    const reach = Math.max(28 / view.scale, diag * 0.16);
+    return diag > 0 && gap <= reach && pathLength(points, false) > reach * 4;
+  }
+
+  function boundsOfPoints(points) {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    return { minX, minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY };
+  }
+
+  function distanceToSegment(p, a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+    return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+  }
+
+  // ramer–douglas–peucker on an open run of points: the corners that matter
+  function simplify(points, epsilon) {
+    if (points.length < 3) return points.slice();
+    let index = 0;
+    let max = 0;
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const d = distanceToSegment(points[i], points[0], points[points.length - 1]);
+      if (d > max) {
+        max = d;
+        index = i;
+      }
+    }
+    if (max <= epsilon) return [points[0], points[points.length - 1]];
+    const left = simplify(points.slice(0, index + 1), epsilon);
+    const right = simplify(points.slice(index), epsilon);
+    return left.slice(0, -1).concat(right);
+  }
+
+  // is this clearly a line, a circle or oval, or a simple polygon? returns
+  // the tidied shape, or null to keep the drawing as drawn
+  function recognizeShape(raw) {
+    if (raw.length < 6) return null;
+    const closed = isClosedPath(raw);
+    const b = boundsOfPoints(raw);
+    const diag = Math.hypot(b.w, b.h);
+    if (diag <= 0) return null;
+    const pts = resample(raw, 96, closed);
+    const start = raw[0];
+
+    if (!closed) {
+      const a = raw[0];
+      const z = raw[raw.length - 1];
+      const chord = Math.hypot(z.x - a.x, z.y - a.y);
+      if (chord < diag * 0.6) return null;
+      const deviation = Math.max(...pts.map((p) => distanceToSegment(p, a, z)));
+      if (deviation <= chord * 0.06) return { type: 'line', closed: false, points: [a, z] };
+      return null;
+    }
+
+    // ellipse: centre and axes from the points' spread
+    let cx = 0;
+    let cy = 0;
+    pts.forEach((p) => { cx += p.x; cy += p.y; });
+    cx /= pts.length;
+    cy /= pts.length;
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    pts.forEach((p) => {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      sxx += dx * dx;
+      syy += dy * dy;
+      sxy += dx * dy;
+    });
+    const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    let su = 0;
+    let sv = 0;
+    const local = pts.map((p) => {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const u = dx * cos + dy * sin;
+      const v = -dx * sin + dy * cos;
+      su += u * u;
+      sv += v * v;
+      return { u, v };
+    });
+    let ra = Math.sqrt((2 * su) / pts.length);
+    let rb = Math.sqrt((2 * sv) / pts.length);
+    const ellipseError = local.reduce((sum, { u, v }) => sum + Math.abs(Math.hypot(u / ra, v / rb) - 1), 0) / local.length;
+    const startAngle = Math.atan2(-(start.x - cx) * sin + (start.y - cy) * cos, (start.x - cx) * cos + (start.y - cy) * sin);
+    const ellipse = () => {
+      let type = 'ellipse';
+      if (Math.max(ra, rb) / Math.min(ra, rb) < 1.15) {
+        ra = rb = (ra + rb) / 2;
+        type = 'circle';
+      }
+      // drawn the same way round as the stroke went
+      const turn = signedArea(pts) >= 0 ? 1 : -1;
+      const points = [];
+      for (let k = 0; k < 120; k += 1) {
+        const t = startAngle + turn * (k / 120) * Math.PI * 2;
+        const u = Math.cos(t) * ra;
+        const v = Math.sin(t) * rb;
+        points.push({ x: cx + u * cos - v * sin, y: cy + u * sin + v * cos });
+      }
+      return { type, closed: true, points };
+    };
+    if (ellipseError < 0.05) return ellipse();
+
+    // polygon: the corners that matter, starting from the far point
+    let far = 0;
+    pts.forEach((p, i) => { if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) > Math.hypot(pts[far].x - pts[0].x, pts[far].y - pts[0].y)) far = i; });
+    const epsilon = diag * 0.06;
+    const first = simplify(pts.slice(0, far + 1), epsilon);
+    const second = simplify(pts.slice(far).concat([pts[0]]), epsilon);
+    let corners = first.slice(0, -1).concat(second.slice(0, -1));
+    corners = dropFlatCorners(corners, 160);
+    if (corners.length >= 3 && corners.length <= 6) {
+      const fit = Math.sqrt(pts.reduce((sum, p) => {
+        let d = Infinity;
+        corners.forEach((c, i) => { d = Math.min(d, distanceToSegment(p, c, corners[(i + 1) % corners.length])); });
+        return sum + d * d;
+      }, 0) / pts.length);
+      if (fit <= diag * 0.035) {
+        let type = corners.length === 3 ? 'triangle' : 'polygon';
+        if (corners.length === 4) {
+          const square = squareUp(corners);
+          if (square) {
+            corners = square.corners;
+            type = square.type;
+          }
+        }
+        // begin at the corner nearest where the stroke began
+        let nearest = 0;
+        corners.forEach((c, i) => { if (Math.hypot(c.x - start.x, c.y - start.y) < Math.hypot(corners[nearest].x - start.x, corners[nearest].y - start.y)) nearest = i; });
+        corners = corners.slice(nearest).concat(corners.slice(0, nearest));
+        return { type, closed: true, points: corners, corners };
+      }
+    }
+    if (ellipseError < 0.08) return ellipse();
+    return null;
+  }
+
+  function signedArea(points) {
+    let area = 0;
+    points.forEach((p, i) => {
+      const q = points[(i + 1) % points.length];
+      area += p.x * q.y - q.x * p.y;
+    });
+    return area / 2;
+  }
+
+  // corners where the outline hardly turns are not corners
+  function dropFlatCorners(corners, maxAngle) {
+    let list = corners.slice();
+    let changed = true;
+    while (changed && list.length > 3) {
+      changed = false;
+      for (let i = 0; i < list.length; i += 1) {
+        const a = list[(i - 1 + list.length) % list.length];
+        const b = list[i];
+        const c = list[(i + 1) % list.length];
+        const v1 = Math.atan2(a.y - b.y, a.x - b.x);
+        const v2 = Math.atan2(c.y - b.y, c.x - b.x);
+        let angle = Math.abs(v1 - v2) * 180 / Math.PI;
+        if (angle > 180) angle = 360 - angle;
+        if (angle > maxAngle) {
+          list.splice(i, 1);
+          changed = true;
+          break;
+        }
+      }
+    }
+    return list;
+  }
+
+  // four corners that are all nearly square: a true rectangle (or square)
+  function squareUp(corners) {
+    const angles = corners.map((b, i) => {
+      const a = corners[(i + 3) % 4];
+      const c = corners[(i + 1) % 4];
+      let angle = Math.abs(Math.atan2(a.y - b.y, a.x - b.x) - Math.atan2(c.y - b.y, c.x - b.x)) * 180 / Math.PI;
+      if (angle > 180) angle = 360 - angle;
+      return angle;
+    });
+    if (angles.some((a) => Math.abs(a - 90) > 16)) return null;
+    // the rectangle's direction: the average of its sides' directions
+    let sx = 0;
+    let sy = 0;
+    corners.forEach((c, i) => {
+      const d = corners[(i + 1) % 4];
+      const a = Math.atan2(d.y - c.y, d.x - c.x) * 4; // sides 90° apart agree ×4
+      const len = Math.hypot(d.x - c.x, d.y - c.y);
+      sx += Math.cos(a) * len;
+      sy += Math.sin(a) * len;
+    });
+    let theta = Math.atan2(sy, sx) / 4;
+    // nearly level: level
+    const snap = Math.round(theta / (Math.PI / 2)) * (Math.PI / 2);
+    if (Math.abs(theta - snap) < (6 * Math.PI) / 180) theta = snap;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const local = corners.map((p) => ({ u: p.x * cos + p.y * sin, v: -p.x * sin + p.y * cos }));
+    const u0 = Math.min(...local.map((p) => p.u));
+    const u1 = Math.max(...local.map((p) => p.u));
+    const v0 = Math.min(...local.map((p) => p.v));
+    const v1 = Math.max(...local.map((p) => p.v));
+    const back = (u, v) => ({ x: u * cos - v * sin, y: u * sin + v * cos });
+    let w = u1 - u0;
+    let h = v1 - v0;
+    let type = 'rectangle';
+    let um = (u0 + u1) / 2;
+    let vm = (v0 + v1) / 2;
+    if (Math.max(w, h) / Math.min(w, h) < 1.12) {
+      w = h = (w + h) / 2;
+      type = 'square';
+    }
+    const order = signedArea(corners) >= 0
+      ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+      : [[-1, -1], [-1, 1], [1, 1], [1, -1]];
+    return { type, corners: order.map(([a, c]) => back(um + (a * w) / 2, vm + (c * h) / 2)) };
+  }
+
+  function openDrawing(done) {
+    const emoji = placing.emoji;
+    if (!emoji) return;
+    const shape = done.refined;
+    let points;
+    let closed;
+    if (shape) {
+      points = shape.points;
+      closed = shape.closed;
+    } else {
+      closed = isClosedPath(done.points);
+      points = smoothPath(done.points, closed);
+    }
+    const size = Math.min(600, Math.max(16, 34 / view.scale));
+    const length = pathLength(points, closed);
+    const spacing = size * 1.05;
+    const fits = Math.max(2, Math.round(length / spacing) + (closed ? 0 : 1));
+    const most = Math.max(4, Math.min(MAX_MADE, Math.ceil(length / (size * 0.3)) + 1));
+    openPreview('draw', {
+      emoji,
+      points,
+      closed,
+      shape: shape ? shape.type : null,
+      corners: shape && shape.corners ? shape.corners : null,
+      size,
+      count: Math.min(most, fits),
+      most,
+      follow: false,
+      groupId: createId('group'),
+    });
+  }
+
+  /* repeat
+     ------------------------------------------------------------------------
+     copies of the selection (one emoji, a group, or several) in a line, a
+     grid or around a point. the original stays where it is and counts as
+     the first; the copies keep its emoji, size, rotation, mirroring and
+     inner stacking. a blue handle on the canvas stretches and turns the
+     arrangement directly; the sheet has the same settings as controls.
+     ======================================================================== */
+
+  function startRepeat(kind) {
+    const sources = selectedObjects();
+    if (!sources.length) return;
+    const box = boundsOf(sources);
+    const unit = Math.max(box.w, box.h, 1);
+    const state = { kind, sources, box, unit, ids: sources.map((o) => o.id) };
+    if (kind === 'line') {
+      // toward whichever side of the screen has more room, as many as fit
+      // there (3 to 5); the handle or the sheet changes both
+      const gap = unit * 1.1;
+      const left = worldToScreen(box.minX, box.cy).x - 12;
+      const right = viewportWidth - 12 - worldToScreen(box.maxX, box.cy).x;
+      const room = Math.max(left, right) / view.scale;
+      const fits = Math.floor(room / gap) + 1;
+      Object.assign(state, { count: Math.min(5, Math.max(3, fits)), gap, angle: right >= left ? 0 : 180 });
+    }
+    else if (kind === 'grid') Object.assign(state, { cols: 3, rows: 3, gapX: box.w * 1.15 || unit, gapY: box.h * 1.15 || unit });
+    else Object.assign(state, { count: 8, radius: unit * 1.9, phi: 90, turn: true });
+    openPreview('repeat', state);
+  }
+
+  // where each copy goes: a list of moves of the whole selection
+  function repeatPlacements(st) {
+    const moves = [];
+    if (st.kind === 'line') {
+      const a = (st.angle * Math.PI) / 180;
+      for (let k = 1; k < st.count; k += 1) moves.push({ dx: Math.cos(a) * st.gap * k, dy: Math.sin(a) * st.gap * k, turn: 0 });
+    } else if (st.kind === 'grid') {
+      for (let r = 0; r < st.rows; r += 1) {
+        for (let c = 0; c < st.cols; c += 1) if (r || c) moves.push({ dx: c * st.gapX, dy: r * st.gapY, turn: 0 });
+      }
+    } else {
+      const center = repeatCenter(st);
+      for (let k = 1; k < st.count; k += 1) moves.push({ around: center, turn: (k / st.count) * Math.PI * 2 });
+    }
+    return moves;
+  }
+
+  function repeatCenter(st) {
+    const a = (st.phi * Math.PI) / 180;
+    return { x: st.box.cx + Math.cos(a) * st.radius, y: st.box.cy + Math.sin(a) * st.radius };
+  }
+
+  // how many places (the original's included) fit in MAX_MADE emoji
+  const repeatRoom = (st) => Math.max(2, Math.floor(MAX_MADE / st.sources.length) + 1);
+
+  function limitRepeat(st) {
+    const room = repeatRoom(st);
+    if (st.kind === 'grid') {
+      while (st.cols * st.rows > room && (st.cols > 1 || st.rows > 1)) {
+        if (st.cols >= st.rows) st.cols -= 1;
+        else st.rows -= 1;
+      }
+    } else {
+      st.count = Math.min(st.count, Math.max(st.kind === 'around' ? 3 : 2, room));
+    }
+  }
+
+  function repeatCopies(st) {
+    limitRepeat(st);
+    const copies = [];
+    repeatPlacements(st).forEach((m) => {
+      let fn;
+      if (m.around) {
+        if (st.turn) {
+          // each emoji travels round the point and turns with it
+          fn = (o) => {
+            const p = rotatePoint(o.x, o.y, m.around.x, m.around.y, m.turn);
+            return { x: p.x, y: p.y, rotation: o.rotation + m.turn };
+          };
+        } else {
+          // the whole piece travels round, still facing the same way
+          const c = rotatePoint(st.box.cx, st.box.cy, m.around.x, m.around.y, m.turn);
+          fn = (o) => ({ x: o.x + c.x - st.box.cx, y: o.y + c.y - st.box.cy });
+        }
+      } else {
+        fn = (o) => ({ x: o.x + m.dx, y: o.y + m.dy });
+      }
+      copies.push(...copyObjects(st.sources, fn));
+    });
+    return copies;
+  }
+
+  // the handle: the last copy (line), the far corner copy (grid), or the
+  // centre (around a point)
+  function repeatHandle(st) {
+    if (st.kind === 'line') {
+      const a = (st.angle * Math.PI) / 180;
+      return { x: st.box.cx + Math.cos(a) * st.gap * (st.count - 1), y: st.box.cy + Math.sin(a) * st.gap * (st.count - 1) };
+    }
+    if (st.kind === 'grid') return { x: st.box.cx + st.gapX * Math.max(1, st.cols - 1), y: st.box.cy + st.gapY * Math.max(1, st.rows - 1) };
+    return repeatCenter(st);
+  }
+
+  const REPEAT_TITLES = { line: 'repeat in a line', grid: 'repeat in a grid', around: 'repeat around a point' };
+  const REPEAT_HINTS = {
+    line: 'drag the blue dot to stretch and turn the line',
+    grid: 'drag the blue dot to spread the grid',
+    around: 'drag the blue dot to move the middle',
+  };
+  const arrowValue = (deg) => `<span style="display:inline-block;transform:rotate(${deg}deg)">→</span>`;
+
+
+  /* make a reflection
+     ------------------------------------------------------------------------
+     a mirrored copy of the selection on the other side of a dotted line,
+     side by side or above and below. the line can be dragged (or moved
+     with the sheet's control); the copy follows live. the original never
+     changes. groups are reflected as a whole arrangement.
+     ======================================================================== */
+
+  function startReflection(axis) {
+    const sources = selectedObjects();
+    if (!sources.length) return;
+    const box = boundsOf(sources);
+    const span = axis === 'x' ? box.w : box.h;
+    const line = axis === 'x' ? box.minX + box.w + Math.max(span * 0.08, 6) : box.minY + box.h + Math.max(span * 0.08, 6);
+    openPreview('reflect', { axis, sources, box, span: Math.max(span, 1), line });
+  }
+
+  const REFLECT_MIN = -60;   // the slider's ends, in twentieths of the width
+  const REFLECT_MAX = 80;
+
+  function reflectionStart(st) {
+    return st.axis === 'x' ? st.box.minX : st.box.minY;
+  }
+
+  function reflectionCopies(st) {
+    const changes = H.mirrorChanges(st.sources, st.axis, st.line, st.line);
+    const byId = new Map(changes.map((c) => [c.id, c.to]));
+    return copyObjects(st.sources, (o) => {
+      const to = byId.get(o.id);
+      return { x: to.x, y: to.y, rotation: to.rotation, flipX: to.flipX, flipY: to.flipY };
+    });
+  }
+
+  function drawReflectionLine(ctx, st) {
+    const s = worldToScreen(st.line, st.line);
+    ctx.save();
+    ctx.setLineDash([7, 7]);
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (st.axis === 'x') {
+      ctx.moveTo(s.x, 0);
+      ctx.lineTo(s.x, viewportHeight);
+    } else {
+      ctx.moveTo(0, s.y);
+      ctx.lineTo(viewportWidth, s.y);
+    }
+    ctx.strokeStyle = 'rgba(6, 10, 20, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = '#8BCDF2';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    // a grip level with the selection, to show it can be moved
+    const c = worldToScreen(st.box.cx, st.box.cy);
+    if (st.axis === 'x') drawGrip(ctx, s.x, c.y, true);
+    else drawGrip(ctx, c.x, s.y, false);
+  }
+
+  function drawGrip(ctx, x, y, vertical) {
+    const w = vertical ? 14 : 34;
+    const h = vertical ? 34 : 14;
+    ctx.save();
+    ctx.beginPath();
+    roundedRect(ctx, x - w / 2, y - h / 2, w, h, 7);
+    ctx.fillStyle = '#8BCDF2';
+    ctx.shadowColor = 'rgba(6, 10, 20, 0.5)';
+    ctx.shadowBlur = 6;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+
+  /* line up and space evenly
+     ------------------------------------------------------------------------
+     for two or more independently movable things (an emoji, or a whole
+     group) in the selection. line up moves each so its edge or middle
+     matches the others' (within the selection's own box: nothing jumps to
+     the canvas edge). space evenly keeps the first and last where they are
+     and makes the gaps between the visible shapes equal, in their current
+     order. sizes, turns and groups never change. one step each.
+     ======================================================================== */
+
+  function selectionUnits() {
+    const units = new Map();
+    selectedObjects().forEach((o) => {
+      const key = unitKey(o);
+      if (!units.has(key)) units.set(key, []);
+      units.get(key).push(o);
+    });
+    return [...units.values()].map((members) => ({ members, box: boundsOf(members) }));
+  }
+
+  function commitUnitMoves(units, moves, label) {
+    const changes = [];
+    units.forEach((unit, i) => {
+      const { dx, dy } = moves[i];
+      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return;
+      unit.members.forEach((o) => changes.push({
+        id: o.id,
+        from: { x: o.x, y: o.y, size: o.size, rotation: o.rotation },
+        to: { x: o.x + dx, y: o.y + dy, size: o.size, rotation: o.rotation },
+      }));
+    });
+    if (!changes.length) {
+      showCaption(label === 'space evenly' ? 'already evenly spaced' : 'already lined up', dom.objectMenu);
+      return;
+    }
+    commit({ type: 'transform-objects', label, changes });
+  }
+
+  function lineUpSelection(where) {
+    const units = selectionUnits();
+    if (units.length < 2) return;
+    const all = boundsOf(selectedObjects());
+    const moves = units.map(({ box }) => {
+      switch (where) {
+        case 'left': return { dx: all.minX - box.minX, dy: 0 };
+        case 'center': return { dx: all.cx - box.cx, dy: 0 };
+        case 'right': return { dx: all.maxX - box.maxX, dy: 0 };
+        case 'top': return { dx: 0, dy: all.minY - box.minY };
+        case 'middle': return { dx: 0, dy: all.cy - box.cy };
+        default: return { dx: 0, dy: all.maxY - box.maxY };
+      }
+    });
+    commitUnitMoves(units, moves, 'line up');
+  }
+
+  function spaceSelectionEvenly(axis) {
+    const units = selectionUnits();
+    if (units.length < 3) return;
+    const lo = axis === 'x' ? 'minX' : 'minY';
+    const size = axis === 'x' ? 'w' : 'h';
+    const middle = axis === 'x' ? 'cx' : 'cy';
+    const order = units.map((u, i) => i).sort((a, b) => units[a].box[middle] - units[b].box[middle]);
+    const first = units[order[0]].box;
+    const last = units[order[order.length - 1]].box;
+    const span = last[lo] + last[size] - first[lo];
+    const filled = order.reduce((sum, i) => sum + units[i].box[size], 0);
+    const gap = (span - filled) / (order.length - 1);
+    const moves = units.map(() => ({ dx: 0, dy: 0 }));
+    let cursor = first[lo];
+    order.forEach((i) => {
+      const shift = cursor - units[i].box[lo];
+      moves[i] = axis === 'x' ? { dx: shift, dy: 0 } : { dx: 0, dy: shift };
+      cursor += units[i].box[size] + gap;
+    });
+    commitUnitMoves(units, moves, 'space evenly');
+  }
+
+
+  /* the three previewing tools, as the shared preview code uses them */
+  const PREVIEW_TOOLS = {
+    draw: {
+      build(st) {
+        const spots = st.corners ? samplePolygon(st.corners, st.count) : samplePath(st.points, st.count, st.closed);
+        return spots.map((s) => ({
+          id: createId('obj'),
+          type: 'emoji',
+          emoji: st.emoji,
+          renderStyle: RENDER_STYLE_NATIVE,
+          x: s.x,
+          y: s.y,
+          size: st.size,
+          rotation: st.follow ? s.angle : 0,
+          order: 0,
+          createdAt: Date.now(),
+          groupId: st.groupId,
+        }));
+      },
+      insertIndex: () => doc.objects.length,
+      after(st, objects) {
+        noteRecent(st.emoji);
+        writeDrawEmoji(st.emoji);
+        placing.lastId = objects[0].id;
+        // the drawing is selected (drawing pauses; tap ✍︎ in the bar to draw more)
+        setSelection(objects.map((o) => o.id));
+      },
+      title: (st) => (st.shape ? `your drawing, as ${SHAPE_WORDS[st.shape]}` : 'your drawing'),
+      hint: () => '',
+      art: (st) => artScene([[st.emoji, 10, 26, 12], [st.emoji, 22, 17, 12], [st.emoji, 34, 14, 12], [st.emoji, 46, 20, 12]]),
+      controls: (st) => [
+        { type: 'range', id: 'count', label: 'how many?', min: 2, max: () => st.most, get: () => st.count, set: (v) => { st.count = v; } },
+        {
+          type: 'choice',
+          id: 'follow',
+          label: 'which way they face',
+          get: () => st.follow,
+          set: (v) => { st.follow = v === 'true' || v === true; },
+          options: [
+            { value: 'false', label: 'upright', art: artScene([['🐟', 10, 28, 13], ['🐟', 24, 16, 13], ['🐟', 40, 12, 13]]) },
+            { value: 'true', label: 'follow the path', art: artScene([['🐟', 10, 28, 13, { r: -50 }], ['🐟', 24, 16, 13, { r: -30 }], ['🐟', 40, 12, 13, { r: 0 }]]) },
+          ],
+        },
+      ],
+    },
+
+    repeat: {
+      build: repeatCopies,
+      insertIndex: (st) => topIndexOf(st.sources) + 1,
+      after(st, objects) {
+        setSelection(st.ids.concat(objects.map((o) => o.id)).filter((id) => findObjectIndex(id) !== -1));
+      },
+      title: (st) => REPEAT_TITLES[st.kind],
+      hint: (st) => REPEAT_HINTS[st.kind],
+      art: (st) => bubbleArt('repeat-' + st.kind),
+      handleAt: (st, p) => (nearScreen(p, repeatHandle(st)) ? 'main' : null),
+      drag(st, handle, w) {
+        if (st.kind === 'line') {
+          const dx = w.x - st.box.cx;
+          const dy = w.y - st.box.cy;
+          st.gap = Math.max(st.unit * 0.2, Math.hypot(dx, dy) / Math.max(1, st.count - 1));
+          st.angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        } else if (st.kind === 'grid') {
+          if (st.cols > 1) st.gapX = (w.x - st.box.cx) / (st.cols - 1);
+          if (st.rows > 1) st.gapY = (w.y - st.box.cy) / (st.rows - 1);
+        } else {
+          const dx = w.x - st.box.cx;
+          const dy = w.y - st.box.cy;
+          st.radius = Math.max(st.unit * 0.3, Math.hypot(dx, dy));
+          st.phi = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        }
+      },
+      marks(ctx, st) {
+        const h = worldToScreen(repeatHandle(st).x, repeatHandle(st).y);
+        if (st.kind === 'around') {
+          const c = worldToScreen(st.box.cx, st.box.cy);
+          ctx.save();
+          ctx.setLineDash([4, 6]);
+          ctx.strokeStyle = 'rgba(139, 205, 242, 0.7)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, Math.hypot(c.x - h.x, c.y - h.y), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawHandle(ctx, h.x, h.y, Boolean(preview.handle));
+      },
+      controls(st) {
+        const spacing = (key, label) => ({
+          type: 'range', id: key, label, min: 4, max: 40,
+          get: () => Math.round((st[key] / st.unit) * 10),
+          set: (v) => { st[key] = (v / 10) * st.unit * Math.sign(st[key] || 1); },
+          format: () => '',
+        });
+        if (st.kind === 'line') {
+          return [
+            { type: 'range', id: 'count', label: 'how many?', min: 2, max: () => Math.min(30, repeatRoom(st)), get: () => st.count, set: (v) => { st.count = v; } },
+            { type: 'range', id: 'gap', label: 'spacing', min: 2, max: 40, get: () => Math.round((st.gap / st.unit) * 10), set: (v) => { st.gap = (v / 10) * st.unit; }, format: () => '' },
+            { type: 'range', id: 'angle', label: 'direction', min: -180, max: 180, step: 15, get: () => Math.round(st.angle / 15) * 15, set: (v) => { st.angle = v; }, format: arrowValue },
+          ];
+        }
+        if (st.kind === 'grid') {
+          return [
+            { type: 'range', id: 'cols', label: 'across', min: 1, max: () => Math.max(1, Math.min(10, Math.floor(repeatRoom(st) / st.rows))), get: () => st.cols, set: (v) => { st.cols = v; } },
+            { type: 'range', id: 'rows', label: 'down', min: 1, max: () => Math.max(1, Math.min(10, Math.floor(repeatRoom(st) / st.cols))), get: () => st.rows, set: (v) => { st.rows = v; } },
+            spacing('gapX', 'space across'),
+            spacing('gapY', 'space down'),
+          ];
+        }
+        return [
+          { type: 'range', id: 'count', label: 'how many?', min: 3, max: () => Math.max(3, Math.min(24, repeatRoom(st))), get: () => st.count, set: (v) => { st.count = v; } },
+          { type: 'range', id: 'radius', label: 'distance', min: 3, max: 60, get: () => Math.round((st.radius / st.unit) * 10), set: (v) => { st.radius = (v / 10) * st.unit; }, format: () => '' },
+          { type: 'range', id: 'phi', label: 'middle', min: -180, max: 180, step: 15, get: () => Math.round(st.phi / 15) * 15, set: (v) => { st.phi = v; }, format: arrowValue },
+          {
+            type: 'choice', id: 'turn', label: 'which way they face',
+            get: () => String(st.turn), set: (v) => { st.turn = v === 'true'; },
+            options: [
+              { value: 'false', label: 'all the same way', art: artScene([['🐟', 28, 8, 11], ['🐟', 44, 20, 11], ['🐟', 28, 32, 11], ['🐟', 12, 20, 11]]) },
+              { value: 'true', label: 'turn around the middle', art: artScene([['🐟', 28, 8, 11], ['🐟', 44, 20, 11, { r: 90 }], ['🐟', 28, 32, 11, { r: 180 }], ['🐟', 12, 20, 11, { r: 270 }]]) },
+            ],
+          },
+        ];
+      },
+    },
+
+    reflect: {
+      build: reflectionCopies,
+      insertIndex: (st) => topIndexOf(st.sources) + 1,
+      after(st, objects) {
+        setSelection(objects.map((o) => o.id));
+      },
+      title: (st) => (st.axis === 'x' ? 'a reflection, side by side' : 'a reflection, above and below'),
+      hint: () => 'drag the dotted line to move the reflection',
+      art: (st) => bubbleArt(st.axis === 'x' ? 'reflect-x' : 'reflect-y'),
+      handleAt(st, p) {
+        const s = worldToScreen(st.line, st.line);
+        return Math.abs(st.axis === 'x' ? p.x - s.x : p.y - s.y) <= HANDLE_HIT ? 'line' : null;
+      },
+      // the line and the sheet's slider share one range: from three widths
+      // before the selection to three widths after it (the slider counts
+      // twentieths of the width, 0 at the near edge, 20 at the far edge),
+      // so dragging the line always moves the slider with it and the
+      // slider's − and + never make the line jump
+      drag(st, handle, w) {
+        const lo = reflectionStart(st);
+        const at = st.axis === 'x' ? w.x : w.y;
+        st.line = Math.min(lo + (REFLECT_MAX / 20) * st.span, Math.max(lo + (REFLECT_MIN / 20) * st.span, at));
+      },
+      marks: drawReflectionLine,
+      controls(st) {
+        const lo = reflectionStart(st);
+        return [{
+          type: 'range', id: 'line', label: 'line', min: REFLECT_MIN, max: REFLECT_MAX,
+          get: () => Math.round(((st.line - lo) / st.span) * 20),
+          set: (v) => { st.line = lo + (v / 20) * st.span; },
+          format: () => '',
+        }];
+      },
+    },
+  };
 
 
   /* 7d. layers panel
@@ -1605,18 +3211,19 @@
   function closeLayersPanel() {
     if (!layers.open) return false;
     cancelLayerDrag();
+    layerSwipe.track = null;
+    closeLayerSwipe();
     layers.open = false;
     dom.layersTool.setAttribute('aria-pressed', 'false');
     hideAnimated(dom.layers);
     return true;
   }
 
-  // under the tools (and their drop-down tab), above the timeline
+  // under the tools, above the timeline
   function positionLayersPanel() {
     if (!layers.open) return;
     const margin = 8;
     let top = dom.toolsBar.getBoundingClientRect().bottom;
-    if (!dom.toolsDrop.hidden) top = Math.max(top, dom.toolsDrop.getBoundingClientRect().bottom);
     top += margin;
     const bottom = dom.timelineBar.getBoundingClientRect().top - margin;
     let height = Math.max(120, bottom - top);
@@ -1647,6 +3254,7 @@
 
     const count = shown.objects.length;
     dom.layersCount.textContent = String(count);
+    layerSwipe.openRow = null; // the rows are rebuilt below
     const list = dom.layersList;
     const scrollTop = dom.layersScroll.scrollTop;
     list.textContent = '';
@@ -1758,11 +3366,26 @@
   }
 
   function onLayersClick(event) {
+    // the click that ends a swipe does nothing else
+    if (layerSwipe.suppressClick) {
+      layerSwipe.suppressClick = false;
+      return;
+    }
     const row = event.target.closest('.layer-row');
     if (!row) return;
     const control = event.target.closest('[data-layer-action]');
     const action = control ? control.dataset.layerAction : 'select';
     if (action === 'drag') return;
+    if (action === 'delete') {
+      deleteLayerRow(row);
+      return;
+    }
+    // a tap on a row whose delete is showing just closes it
+    if (layerSwipe.openRow) {
+      const wasOpen = layerSwipe.openRow === row;
+      closeLayerSwipe();
+      if (wasOpen) return;
+    }
     if (action === 'expand') {
       // an interface preference: no history step
       const id = row.dataset.id;
@@ -1805,6 +3428,134 @@
     } else {
       setSelection(reachable);
     }
+  }
+
+  // ----- swiping a row to delete it -----
+  // swipe a row to the left (finger, pen or mouse) and a red delete button
+  // grows in from its right edge; past halfway it stays open, and tapping
+  // delete removes that emoji, or that whole group, as one undo step. a
+  // tap anywhere else, scrolling or closing the panel puts it away. locked
+  // layers don't open (unlock them first). the keyboard way is the same as
+  // on the canvas: select it, then ⌫.
+
+  const LAYER_DELETE_WIDTH = 76;  // px, the open delete button
+  const layerSwipe = { track: null, openRow: null, suppressClick: false };
+
+  function setRowSwipe(row, offset) {
+    row.style.setProperty('--swipe', `${Math.round(offset)}px`);
+  }
+
+  function closeLayerSwipe() {
+    const row = layerSwipe.openRow;
+    layerSwipe.openRow = null;
+    if (!row) return;
+    row.classList.add('is-settling');
+    setRowSwipe(row, 0);
+    setTimeout(() => {
+      row.classList.remove('is-settling');
+      row.style.removeProperty('--swipe');
+      const button = row.querySelector('.layer-row__delete');
+      if (button && layerSwipe.openRow !== row) button.remove();
+    }, 260);
+  }
+
+  function ensureDeleteButton(row) {
+    let button = row.querySelector('.layer-row__delete');
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'layer-row__delete';
+      button.dataset.layerAction = 'delete';
+      const name = row.querySelector('.layer-row__name');
+      button.setAttribute('aria-label', `delete ${name ? name.textContent : 'layer'}`);
+      button.textContent = 'delete';
+      row.appendChild(button);
+    }
+    return button;
+  }
+
+  function onLayerSwipeDown(event) {
+    if (layers.drag || layersReadOnly() || !event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const row = event.target.closest('.layer-row');
+    // a press outside the open row puts it away
+    if (layerSwipe.openRow && row !== layerSwipe.openRow) closeLayerSwipe();
+    if (!row || event.target.closest('.layer-row__grip, .layer-row__toggle, .layer-row__expand, .layer-row__delete')) return;
+    layerSwipe.track = {
+      row,
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      base: row === layerSwipe.openRow ? -LAYER_DELETE_WIDTH : 0,
+      active: false,
+      offset: 0,
+    };
+  }
+
+  function onLayerSwipeMove(event) {
+    const t = layerSwipe.track;
+    if (!t || event.pointerId !== t.pointerId) return;
+    const dx = event.clientX - t.x;
+    const dy = event.clientY - t.y;
+    if (!t.active) {
+      if (Math.abs(dy) > TAP_SLOP && Math.abs(dy) >= Math.abs(dx)) {
+        layerSwipe.track = null; // scrolling the list
+        return;
+      }
+      if (Math.abs(dx) <= TAP_SLOP) return;
+      const objects = rowObjects(t.row);
+      if (objects.length === 0 || objects.every((o) => o.locked)) {
+        showCaption('locked · unlock it to delete', t.row.querySelector('.layer-row__name'));
+        layerSwipe.track = null;
+        // the click that ends this drag doesn't also select
+        layerSwipe.suppressClick = true;
+        setTimeout(() => { layerSwipe.suppressClick = false; }, 400);
+        return;
+      }
+      t.active = true;
+      try { t.row.setPointerCapture(event.pointerId); } catch (e) { /* synthetic */ }
+      t.row.classList.remove('is-settling');
+      ensureDeleteButton(t.row);
+    }
+    event.preventDefault();
+    // a little give past the open width, none to the right
+    const raw = t.base + dx;
+    t.offset = raw < -LAYER_DELETE_WIDTH ? -LAYER_DELETE_WIDTH + (raw + LAYER_DELETE_WIDTH) * 0.3 : Math.min(0, raw);
+    setRowSwipe(t.row, t.offset);
+  }
+
+  function onLayerSwipeUp(event) {
+    const t = layerSwipe.track;
+    if (!t || event.pointerId !== t.pointerId) return;
+    layerSwipe.track = null;
+    if (!t.active) return;
+    layerSwipe.suppressClick = true;
+    setTimeout(() => { layerSwipe.suppressClick = false; }, 0);
+    const open = event.type !== 'pointercancel' && t.offset < -LAYER_DELETE_WIDTH / 2;
+    t.row.classList.add('is-settling');
+    if (open) {
+      layerSwipe.openRow = t.row;
+      setRowSwipe(t.row, -LAYER_DELETE_WIDTH);
+      setTimeout(() => t.row.classList.remove('is-settling'), 260);
+    } else {
+      layerSwipe.openRow = t.row;
+      closeLayerSwipe();
+    }
+  }
+
+  // the emoji (or the whole group) on that row, as one 'delete' step;
+  // locked members of a group stay
+  function deleteLayerRow(row) {
+    layerSwipe.openRow = null;
+    if (layersReadOnly()) return;
+    const objects = rowObjects(row).filter((o) => !o.locked);
+    if (objects.length === 0) return;
+    cancelPreview();
+    closeObjectMenu();
+    const ids = new Set(objects.map((o) => o.id));
+    const indices = objects.map((o) => findObjectIndex(o.id));
+    commit({ type: 'delete-objects', label: 'delete', objects, indices });
+    if ([...selection.ids].some((id) => ids.has(id))) setSelection([...selection.ids].filter((id) => !ids.has(id)));
   }
 
   // ----- dragging rows -----
@@ -2040,80 +3791,246 @@
   }
 
 
-  /* 8. modes
+  /* 8. modes and placing
      ------------------------------------------------------------------------
-     idle: taps select (see 7b). place: each tap places the current
-     material. delete: each tap removes the topmost emoji under the pointer.
+     idle: taps select (see 7b). place: each tap places the current emoji.
+
+     placing (0.0.6) is a session: ➕ opens the picker, and choosing an
+     emoji starts placing it, in one of two ways, switched by tapping the
+     emoji in the placing bar above the timeline:
+
+       place & move (the default): a tap on empty space places one more
+         (one undo step) and selects it; a tap on an emoji selects it as
+         usual (overlap cycling, groups, hidden and locked rules all as in
+         idle), and dragging an emoji moves it at once. handles, the 💬
+         button and the bubble work as usual and come before placing.
+       place anywhere: every tap places one more, on empty space or right
+         on top of other emoji; nothing is selected meanwhile.
+
+     change opens the picker (the way of placing stays); done (or escape,
+     or ➕ again) finishes, keeping the selection (or selecting the last
+     emoji placed). switching, changing and finishing never write history.
+     drawing is its own session: its bar toggles drawing and selecting.
      ======================================================================== */
 
   let mode = 'idle';
-  let material = null;
-  let lastMaterial = null; // ➕ remembers the last emoji chosen (this session)
+  const placing = {
+    emoji: null,   // the emoji being placed; null when no session is open
+    lastId: null,  // the most recent emoji placed in this session
+    kind: 'place', // 'place' (taps) or 'draw' (strokes, 0.0.6)
+    anywhere: false, // placing: false = place & move, true = place anywhere
+  };
+
+  // placing in the place & move way: the canvas edits as in idle, and
+  // empty space places
+  function placeAndMove() {
+    return mode === 'place' && !placing.anywhere;
+  }
+
+  // a selection can be edited (handles, 💬, dragging)
+  function selectionEditable() {
+    return mode === 'idle' || placeAndMove();
+  }
+  let pickerFor = 'place'; // what the picker's next choice starts
+  let lastMaterial = null; // the last emoji chosen (this session of moji)
 
   // 🧹 (delete all) is dimmed when there is nothing it could delete
   function updateClearButton() {
     dom.clearTool.setAttribute('aria-disabled', String(!doc.objects.some(isSelectable)));
+    if (dom.eraseEverything) dom.eraseEverything.setAttribute('aria-disabled', String(!doc.objects.length && project && H.chronology(project, project.activeId).length === 0 && Object.keys(project.branches || {}).length <= 1));
   }
 
-  // ➕ toggles placing, which grows a drop-down tab under it
   function setMode(next) {
-    const previous = mode;
-    if (next !== 'idle') clearSelection();
+    if (next !== 'idle') {
+      clearSelection();
+      closeObjectMenu();
+    }
     mode = next;
     document.body.dataset.mode = next;
-    dom.addTool.setAttribute('aria-pressed', String(next === 'place'));
-    if (next !== 'place') material = null;
-    updateDrop(previous !== next);
+    document.body.dataset.placeAnywhere = String(next === 'place' && placing.anywhere);
+    updatePlacer();
+    if (tour.step) updateTutorial(); // the intro follows placing starting or ending
+    requestRender(); // the empty-canvas hint steps aside while placing
   }
 
+  // the picker's choice
   function selectMaterial(emoji) {
-    // chosen after a double-tap: place it on that spot (no placing mode)
+    lastMaterial = emoji;
+    // chosen after a double-tap: place it on that spot (no placing session)
     if (pendingPlacement) {
       const point = pendingPlacement;
       pendingPlacement = null;
       closePanel();
-      lastMaterial = emoji;
       const object = placeEmoji(emoji, point.x, point.y);
       setSelection([object.id]);
       return;
     }
     closePanel();
-    setToolsExpanded(true);
-    const wasPlacing = mode === 'place';
-    mode = 'place';
-    material = emoji;
-    lastMaterial = emoji;
-    if (wasPlacing) updateDrop(false);
-    else setMode('place');
+    if (pickerFor === 'draw') startDrawing(emoji);
+    else startPlacing(emoji);
+  }
+
+  // a new emoji (or a different one) to place: placing resumes at once
+  function startPlacing(emoji) {
+    // a new session starts as place & move; change keeps the way chosen
+    if (!placing.emoji || placing.kind !== 'place') {
+      placing.lastId = null;
+      placing.anywhere = false;
+    }
+    cancelPreview();
+    placing.kind = 'place';
+    placing.emoji = emoji;
+    setMode('place');
+  }
+
+  // drawing (0.0.6) is the same kind of session, with strokes for taps
+  function startDrawing(emoji) {
+    if (!placing.emoji || placing.kind !== 'draw') placing.lastId = null;
+    cancelPreview();
+    placing.kind = 'draw';
+    placing.emoji = emoji;
+    writeDrawEmoji(emoji);
+    setMode('draw');
+  }
+
+  // place & move ⇄ place anywhere (never a history step). place anywhere
+  // selects nothing, so switching to it lets the selection go
+  function setPlaceAnywhere(on) {
+    if (placing.kind !== 'place' || !placing.emoji) return;
+    placing.anywhere = on;
+    if (on) {
+      cancelPreview();
+      clearSelection();
+      closeObjectMenu();
+    }
+    if (mode !== 'place') setMode('place');
+    else {
+      document.body.dataset.placeAnywhere = String(on);
+      updatePlacer();
+      requestRender();
+    }
+  }
+
+  // selecting for a moment, the emoji kept
+  function suspendPlacing() {
+    if (!placing.emoji || mode === 'idle') return;
+    discardStroke();
+    setMode('idle');
+  }
+
+  function resumePlacing() {
+    if (!placing.emoji || mode !== 'idle') return;
+    setMode(placing.kind);
+  }
+
+  // done: back to ordinary editing, with the last emoji placed selected
+  // (unless it has been undone, deleted, hidden or locked since)
+  function finishPlacing(options = {}) {
+    if (!placing.emoji) {
+      if (mode !== 'idle') setMode('idle');
+      return;
+    }
+    const lastId = placing.lastId;
+    const kept = placeAndMove() ? [...selection.ids] : [];
+    discardStroke();
+    if (placing.kind === 'draw') cancelPreview();
+    placing.emoji = null;
+    placing.lastId = null;
+    placing.anywhere = false;
+    pickerFor = 'place';
+    setMode('idle');
+    if (options.select === false) return;
+    // place & move: whatever was selected stays selected
+    if (kept.length) {
+      setSelection(kept);
+      return;
+    }
+    if (!lastId) return;
+    const object = doc.objects.find((o) => o.id === lastId);
+    if (object && isSelectable(object)) {
+      if (tour.step === 3) tour.objectId = object.id; // the intro points at it
+      setSelection(unitIds(object));
+      if (tour.step) updateTutorial();
+    }
+  }
+
+  // the placing bar follows the session: hidden without one, lit while
+  // placing, dimmed while selecting
+  function updatePlacer() {
+    const open = Boolean(placing.emoji);
+    document.body.dataset.placing = String(open);
+    dom.addTool.setAttribute('aria-pressed', String(open && placing.kind === 'place'));
+    dom.drawTool.setAttribute('aria-pressed', String(open && placing.kind === 'draw'));
+    const bar = dom.placerBar;
+    if (!open) {
+      if (!bar.hidden && bar.classList.contains('is-open')) {
+        bar.classList.remove('is-open');
+        clearTimeout(bar._hideTimer);
+        bar._hideTimer = setTimeout(() => { bar.hidden = true; }, PANEL_HIDE_DELAY);
+      }
+      return;
+    }
+    const active = mode !== 'idle';
+    dom.placer.dataset.kind = placing.kind;
+    dom.placerEmoji.textContent = placing.emoji;
+    if (placing.kind === 'place') {
+      // lit either way; place anywhere also breathes, since every tap places
+      const anywhere = active && placing.anywhere;
+      const words = anywhere ? 'place anywhere' : 'place & move';
+      dom.placer.dataset.state = anywhere ? 'placing' : 'move';
+      dom.placer.setAttribute('aria-label', 'placing');
+      dom.placerState.textContent = words;
+      dom.placerToggle.setAttribute('aria-label', `${words} · tap to switch to ${anywhere ? 'place & move' : 'place anywhere'}`);
+      dom.placerToggle.setAttribute('aria-pressed', String(anywhere));
+    } else {
+      dom.placer.dataset.state = active ? 'placing' : 'selecting';
+      dom.placer.setAttribute('aria-label', 'drawing');
+      dom.placerToggle.setAttribute('aria-label', 'draw with emoji');
+      dom.placerState.textContent = active ? 'drawing' : 'selecting';
+      dom.placerToggle.setAttribute('aria-pressed', String(active));
+    }
+    showAnimated(bar);
+  }
+
+  function onPlacerClick(event) {
+    const button = event.target.closest('[data-placer]');
+    if (!button) return;
+    const action = button.dataset.placer;
+    if (action === 'toggle') {
+      if (placing.kind === 'place') {
+        closePanel();
+        setPlaceAnywhere(mode === 'place' ? !placing.anywhere : false);
+        showCaption(placing.anywhere ? 'place anywhere: every tap adds one' : 'place & move: tap an emoji to move it', button);
+        return;
+      }
+      if (mode !== 'idle') suspendPlacing();
+      else {
+        closePanel();
+        resumePlacing();
+      }
+      showCaption(mode === 'idle' ? 'selecting' : 'drawing', button);
+    } else if (action === 'change') {
+      if (openPanel === 'picker') closePanel();
+      else {
+        pickerFor = placing.kind;
+        openPicker();
+      }
+    } else if (action === 'done') {
+      closePanel();
+      finishPlacing();
+    }
   }
 
 
-  /* 8b. tools shape and drop-down
+  /* 8b. tools shape
      ------------------------------------------------------------------------
-     the tools panel and its drop-down tab are one continuous glass outline.
-     its width, the tab's depth and the tab's position are springs; each
-     frame one svg path is rebuilt from them and used as the glass clip, the
-     shadow and the edge, so the panel genuinely morphs: it stretches, and the
-     tab grows out of its bottom edge with smooth inward curves where they
-     meet (or merges into the rounded end when it sits at the very edge).
-
-     while placing, the tab grows out of the toolbox's left edge, level with
-     ➕'s row, showing the current emoji (tap to change it).
+     the tools panel is one glass outline whose width and height are
+     springs; each frame one svg path is rebuilt from them and used as the
+     glass clip, the shadow and the edge, so the panel genuinely morphs.
+     (0.0.5's drop-down tab for the emoji being placed is replaced in 0.0.6
+     by the placing bar, see 8.)
      ======================================================================== */
 
-  // the tab is as deep as its button plus a margin (css keeps the same room,
-  // --tab-room, free on the left of the panel)
-  function tabDepth() {
-    // from --tool-size (the drop button is that plus 8px), so it is right
-    // even while the tab is still hidden
-    const size = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tool-size')) || 44;
-    return size + 16;
-  }
-
-  function tabRoom() {
-    return tabDepth() + 6;
-  }
-  const TAB_FILLET = 10;       // px, inward curve where the tab meets the panel
   const SPRING_STIFFNESS = 420;
   const SPRING_DAMPING = 36;   // a touch under critical: settles with a tiny overshoot
 
@@ -2121,7 +4038,6 @@
   const shape = {
     width: { value: 0, velocity: 0, target: 0 },
     height: { value: 0, velocity: 0, target: 0 },
-    depth: { value: 0, velocity: 0, target: 0 },
   };
   let shapeFrame = null;
   let shapeLastTime = 0;
@@ -2145,78 +4061,36 @@
 
 
   // the panel outline: a rounded rectangle (a capsule while it is only the
-  // anchor), drawn from x = ox. while placing, a tab of depth d grows out of
-  // its left edge, flush with the top and as tall as ➕'s row (tabBottom),
-  // joined to the panel by a small inward curve: together an l-shaped
-  // piece of glass, the current emoji in the tab.
-  function toolsShapePath(w, h, d, tabBottom, ox) {
+  // anchor)
+  function toolsShapePath(w, h) {
     const r = Math.min(TOOLS_RADIUS, h / 2, w / 2);
     const n = (v) => Math.round(v * 100) / 100;
-    const parts = [];
-    if (d < 0.5) {
-      parts.push(
-        `M ${n(ox + r)} 0`, `L ${n(ox + w - r)} 0`,
-        `A ${n(r)} ${n(r)} 0 0 1 ${n(ox + w)} ${n(r)}`, `L ${n(ox + w)} ${n(h - r)}`,
-        `A ${n(r)} ${n(r)} 0 0 1 ${n(ox + w - r)} ${n(h)}`, `L ${n(ox + r)} ${n(h)}`,
-        `A ${n(r)} ${n(r)} 0 0 1 ${n(ox)} ${n(h - r)}`, `L ${n(ox)} ${n(r)}`,
-        `A ${n(r)} ${n(r)} 0 0 1 ${n(ox + r)} 0`, 'Z',
-      );
-      return parts.join(' ');
-    }
-    const tb = Math.min(tabBottom, h);
-    const R = Math.min(TOOLS_RADIUS, d / 2, tb / 2);      // the tab's outer corners
-    const fillet = Math.min(TAB_FILLET, d / 2, Math.max(0, h - r - tb));
-    parts.push(
-      `M ${n(ox - d + R)} 0`, `L ${n(ox + w - r)} 0`,
-      `A ${n(r)} ${n(r)} 0 0 1 ${n(ox + w)} ${n(r)}`, `L ${n(ox + w)} ${n(h - r)}`,
-      `A ${n(r)} ${n(r)} 0 0 1 ${n(ox + w - r)} ${n(h)}`, `L ${n(ox + r)} ${n(h)}`,
-      `A ${n(r)} ${n(r)} 0 0 1 ${n(ox)} ${n(h - r)}`,
-    );
-    if (fillet > 0.5) {
-      parts.push(`L ${n(ox)} ${n(tb + fillet)}`, `A ${n(fillet)} ${n(fillet)} 0 0 0 ${n(ox - fillet)} ${n(tb)}`);
-    } else {
-      parts.push(`L ${n(ox)} ${n(tb)}`);
-    }
-    parts.push(
-      `L ${n(ox - d + R)} ${n(tb)}`,
-      `A ${n(R)} ${n(R)} 0 0 1 ${n(ox - d)} ${n(tb - R)}`,
-      `L ${n(ox - d)} ${n(R)}`,
-      `A ${n(R)} ${n(R)} 0 0 1 ${n(ox - d + R)} 0`, 'Z',
-    );
-    return parts.join(' ');
-  }
-
-  // the bottom of ➕'s row (with the grid's padding): the tab's height
-  function tabBottom() {
-    return dom.addTool.offsetTop + dom.addTool.offsetHeight + 6;
+    return [
+      `M ${n(r)} 0`, `L ${n(w - r)} 0`,
+      `A ${n(r)} ${n(r)} 0 0 1 ${n(w)} ${n(r)}`, `L ${n(w)} ${n(h - r)}`,
+      `A ${n(r)} ${n(r)} 0 0 1 ${n(w - r)} ${n(h)}`, `L ${n(r)} ${n(h)}`,
+      `A ${n(r)} ${n(r)} 0 0 1 0 ${n(h - r)}`, `L 0 ${n(r)}`,
+      `A ${n(r)} ${n(r)} 0 0 1 ${n(r)} 0`, 'Z',
+    ].join(' ');
   }
 
   function drawToolsShape() {
     const w = shape.width.value;
     const h = Math.max(1, shape.height.value);
-    const d = Math.max(0, shape.depth.value);
-    const tb = tabBottom();
-    // the shape's box keeps room on the left for the tab; the path starts there
-    const room = tabRoom();
-    const path = toolsShapePath(w, h, d, tb, room);
+    const path = toolsShapePath(w, h);
     dom.tools.style.width = w + 'px';
     dom.tools.style.height = h + 'px';
-    dom.toolsShape.style.width = (w + room) + 'px';
+    dom.toolsShape.style.width = w + 'px';
     dom.toolsShape.style.height = (h + 12) + 'px';
     dom.toolsShapeGlass.style.clipPath = `path('${path}')`;
     dom.toolsShapeGlass.style.webkitClipPath = `path('${path}')`;
     dom.toolsShapePaths.forEach((el) => el.setAttribute('d', path));
-    // the tab's button rides along in the middle of the tab
-    const drop = dom.toolsDrop;
-    drop.style.setProperty('--drop-right', (w + d / 2 - drop.offsetWidth / 2) + 'px');
-    drop.style.top = Math.round(tb / 2 - drop.offsetHeight / 2) + 'px';
   }
 
   // set where the shape should go; the springs take it there
   function setShapeTarget(target) {
     if (target.width !== undefined) shape.width.target = target.width;
     if (target.height !== undefined) shape.height.target = target.height;
-    if (target.depth !== undefined) shape.depth.target = target.depth;
 
     if (reducedMotion.matches) {
       Object.values(shape).forEach((s) => { s.value = s.target; s.velocity = 0; });
@@ -2233,14 +4107,7 @@
     let dt = Math.min(0.12, (now - shapeLastTime) / 1000); // slow frames still finish on time
     shapeLastTime = now;
 
-    // sequence the morph: the tab folds up before the panel narrows, and the
-    // panel widens before the tab grows, so the tab never hangs off an edge
-    const tabOut = shape.depth.value > 2;
-    const widthGoal = tabOut && shape.width.target < shape.width.value ? shape.width.value : shape.width.target;
-    const heightGoal = tabOut && shape.height.target < shape.height.value ? shape.height.value : shape.height.target;
-    const opening = shape.width.value < shape.width.target - 6 || shape.height.value < shape.height.target - 6;
-    const depthGoal = shape.depth.target > 0 && opening ? 0 : shape.depth.target;
-    const goals = { width: widthGoal, height: heightGoal, depth: depthGoal };
+    const goals = { width: shape.width.target, height: shape.height.target };
 
     // fixed small steps keep the spring stable on slow frames
     while (dt > 0) {
@@ -2267,34 +4134,6 @@
     shapeFrame = settled ? null : requestAnimationFrame(stepToolsShape);
   }
 
-  function updateDrop() {
-    const drop = dom.toolsDrop;
-    const button = dom.dropButton;
-    if (mode === 'idle') {
-      if (!drop.hidden) hideAnimated(drop);
-      setShapeTarget({ depth: 0 });
-      requestRender();
-      return;
-    }
-
-    const icon = button.querySelector('.emoji-icon');
-    icon.textContent = material || '';
-    button.dataset.name = 'change emoji';
-    button.setAttribute('aria-label', 'change emoji');
-    button.removeAttribute('aria-disabled');
-
-    setShapeTarget({ depth: tabDepth() });
-    showAnimated(drop);
-    requestRender();
-  }
-
-  function onDropClick() {
-    const disabled = dom.dropButton.getAttribute('aria-disabled') === 'true';
-    if (!disabled && mode === 'place') openPicker();
-    showCaption(dom.dropButton.dataset.name, dom.dropButton);
-  }
-
-
   /* 9. panels
      ------------------------------------------------------------------------
      only one of the picker or canvas properties is open at a time.
@@ -2319,6 +4158,7 @@
     openPanel = name;
     document.body.dataset.panel = name || 'none';
     if (tour.step) requestAnimationFrame(updateTutorial); // the tour's text follows the picker
+    requestRender(); // the empty-canvas hint steps aside for the picker
   }
 
   function closePanel() {
@@ -2329,7 +4169,7 @@
       closeFavoritePop();
       pendingPlacement = null; // a double-tap spot only lasts while the picker is open
       hideAnimated(dom.picker);
-      dom.pickerSearch.blur();
+      onPickerClosed(); // moves focus back out (the search field included)
     } else if (closing === 'export') {
       hideAnimated(dom.exportMenu);
       dom.exportTool.setAttribute('aria-expanded', 'false');
@@ -2340,6 +4180,7 @@
       hideAnimated(dom.help);
       dom.helpButton.setAttribute('aria-expanded', 'false');
     } else if (closing === 'canvas') {
+      hideEraseConfirm(false);
       hideAnimated(dom.canvasPanel);
       dom.canvasLabel.setAttribute('aria-expanded', 'false');
       // a color still being previewed from the wheel is kept, as one step
@@ -2353,8 +4194,6 @@
      ======================================================================== */
 
   function setToolsExpanded(expanded) {
-    // the modes live in the panel, so folding it away ends them
-    if (!expanded && mode !== 'idle') setMode('idle');
     dom.tools.dataset.expanded = String(expanded);
     dom.toolsAnchor.setAttribute('aria-expanded', String(expanded));
     dom.toolsRow.inert = !expanded;
@@ -2395,28 +4234,45 @@
       return;
     }
 
-    // the drop-down tab belongs to the tool in use: tapping any other tool
-    // ends that mode (and folds the tab away) before the new tool acts
+    // other tools leave placing as it is (undo and redo included), so a
+    // mistake can be fixed without leaving it
     const tool = button.dataset.tool;
-    const modeTool = mode === 'place' ? 'add' : null;
-    if (modeTool && tool !== modeTool) setMode('idle');
 
     switch (tool) {
       case 'add':
-        // the remembered emoji is ready at once; its tab left of ➕ opens the
-        // picker to change it. ➕ always means ➕, even if a double-tap opened
-        // the picker for a spot
+        // ➕ opens the picker; choosing starts placing. while placing, ➕
+        // finishes (like done). ➕ always means ➕, even if a double-tap
+        // opened the picker for a spot
         pendingPlacement = null;
-        if (mode === 'place') setMode('idle');
-        else if (lastMaterial) selectMaterial(lastMaterial);
-        else openPicker();
+        cancelPreview();
+        if (placing.emoji && placing.kind === 'place') {
+          closePanel();
+          finishPlacing();
+        } else if (openPanel === 'picker' && pickerFor === 'place') closePanel();
+        else {
+          pickerFor = 'place';
+          openPicker(button);
+        }
         break;
-      case 'clear':
-        // 🧹 delete all: one tap, one undo step (locked and hidden emoji stay)
-        closePanel();
-        closeObjectMenu();
-        clearAllObjects();
+      case 'draw': {
+        // ✍︎ draws with the last emoji drawn with (the picker opens the
+        // first time); while drawing, ✍︎ finishes (like done)
+        pendingPlacement = null;
+        cancelPreview();
+        const remembered = readDrawEmoji();
+        if (placing.emoji && placing.kind === 'draw') {
+          closePanel();
+          finishPlacing();
+        } else if (openPanel === 'picker' && pickerFor === 'draw') closePanel();
+        else if (remembered) {
+          closePanel();
+          startDrawing(remembered);
+        } else {
+          pickerFor = 'draw';
+          openPicker(button);
+        }
         break;
+      }
       case 'undo':
         undo();
         break;
@@ -2424,6 +4280,7 @@
         redo();
         break;
       case 'projects':
+        cancelPreview();
         if (openPanel === 'gallery') closePanel();
         else openGallery();
         break;
@@ -2434,13 +4291,16 @@
         recenterView();
         break;
       case 'export':
+        cancelPreview();
         if (openPanel === 'export') closePanel();
         else openExportMenu();
         break;
       default:
         break;
     }
-    showCaption(button.dataset.name, button);
+    // no caption for a button that just folded away (the library opening
+    // from ➕ says enough)
+    if (dom.tools.dataset.expanded === 'true') showCaption(button.dataset.name, button);
   }
 
 
@@ -2468,6 +4328,7 @@
       return;
     }
     closePanel();
+    if (!tour.step && dom.tools.dataset.expanded === 'true') setToolsExpanded(false);
     setOpenPanel('canvas');
     syncCanvasPanel();
     dom.canvasLabel.setAttribute('aria-expanded', 'true');
@@ -2485,8 +4346,8 @@
     const margin = 8;
     const above = label.top - 6 - panelHeight;
     const preferred = above >= toolsBottom + margin ? above : label.bottom + 6;
-    const x = Math.min(Math.max(label.left, margin), viewportWidth - panelWidth - margin);
-    const y = Math.min(Math.max(preferred, margin), viewportHeight - panelHeight - margin);
+    const x = Math.min(Math.max(label.left, safe.left + margin), viewportWidth - safe.right - panelWidth - margin);
+    const y = Math.min(Math.max(preferred, safe.top + margin), visibleBottom() - panelHeight - margin);
     dom.canvasPanel.style.left = Math.round(x) + 'px';
     dom.canvasPanel.style.top = Math.round(y) + 'px';
   }
@@ -2519,6 +4380,91 @@
 
   function onColorChange() {
     setBackground(dom.colorInput.value);
+  }
+
+  /* deleting, in the canvas panel. 🧹 delete all emoji removes every
+     emoji that isn't locked or hidden as one ordinary step (undo brings
+     them back; the timeline keeps every moment). 🗑️ erase emoji, timeline
+     and branches starts the project over and cannot be undone. both show
+     what they will do and wait for a second, explicit tap. */
+  let eraseKind = null;
+
+  function showEraseConfirm(kind) {
+    eraseKind = kind;
+    const confirm = dom.eraseConfirm;
+    const title = confirm.querySelector('.erase__title');
+    const details = confirm.querySelector('.erase__details');
+    const cancel = confirm.querySelector('.erase__cancel');
+    const go = confirm.querySelector('.erase__go');
+    details.textContent = '';
+    const line = (text) => details.appendChild(Object.assign(document.createElement('p'), { textContent: text }));
+    if (kind === 'artwork') {
+      const removable = doc.objects.filter(isSelectable).length;
+      const kept = doc.objects.length - removable;
+      title.textContent = `delete ${plural(removable, 'emoji').replace(/emojis$/, 'emoji')} from the canvas?`;
+      line('your timeline and branches stay as they are, and undo brings them back.');
+      if (kept) line(`${plural(kept, 'locked or hidden emoji').replace(/emojis$/, 'emoji')} stay${kept === 1 ? 's' : ''}.`);
+      cancel.textContent = 'keep them';
+      go.textContent = 'delete all emoji';
+    } else {
+      const moments = H.chronology(project, project.activeId).length;
+      const branchCount = Object.keys(project.branches || {}).length || 1;
+      const name = currentProject && currentProject.name ? `“${currentProject.name}”` : 'this project';
+      title.textContent = `erase everything in ${name}?`;
+      line('this permanently deletes:');
+      const list = document.createElement('ul');
+      [`every emoji on the canvas (${doc.objects.length})`,
+        `the whole timeline (${plural(moments, 'moment')})`,
+        branchCount > 1 ? `all ${branchCount} branches` : 'its branch (it has only one)'].forEach((text) => {
+        list.appendChild(Object.assign(document.createElement('li'), { textContent: text }));
+      });
+      details.appendChild(list);
+      line('the canvas goes back to 9:16 black. the project stays in 👀 projects, empty.');
+      line('this can’t be undone. to keep a copy first: 💌 → 📦 editable project.');
+      cancel.textContent = 'cancel';
+      go.textContent = 'erase everything';
+    }
+    dom.erase.querySelectorAll('.erase__option').forEach((option) => {
+      option.setAttribute('aria-expanded', String(option.dataset.erase === kind));
+    });
+    confirm.hidden = false;
+    positionCanvasPanel();
+    cancel.focus({ preventScroll: true });
+  }
+
+  function hideEraseConfirm(focusOption = true) {
+    if (!eraseKind) return;
+    const option = dom.erase.querySelector(`[data-erase="${eraseKind}"]`);
+    eraseKind = null;
+    dom.eraseConfirm.hidden = true;
+    dom.erase.querySelectorAll('.erase__option').forEach((o) => o.setAttribute('aria-expanded', 'false'));
+    if (openPanel === 'canvas') positionCanvasPanel();
+    if (focusOption && option) option.focus({ preventScroll: true });
+  }
+
+  function onEraseClick(event) {
+    const button = event.target.closest('[data-erase]');
+    if (!button) return;
+    const action = button.dataset.erase;
+    if (action === 'artwork' || action === 'everything') {
+      if (button.getAttribute('aria-disabled') === 'true') return;
+      if (eraseKind === action) hideEraseConfirm();
+      else showEraseConfirm(action);
+    } else if (action === 'cancel') hideEraseConfirm();
+    else if (action === 'confirm') {
+      const kind = eraseKind;
+      hideEraseConfirm(false);
+      closePanel();
+      if (kind === 'artwork') {
+        cancelPreview();
+        closeObjectMenu();
+        clearAllObjects();
+        showCaption('all emoji deleted · undo brings them back', dom.canvasLabel);
+      } else {
+        eraseEverything();
+        showCaption('everything erased · a fresh start', dom.canvasLabel);
+      }
+    }
   }
 
   function syncCanvasPanel() {
@@ -2565,46 +4511,543 @@
   }
 
 
-  /* 12. emoji picker
+  /* 12. the emoji library (0.0.6)
+     ------------------------------------------------------------------------
+     the picker is a library of materials with five ways in: explore (🎲
+     lucky draw and five curated collections, each shown as a small
+     composition of its own emoji), color, all (the familiar categories), ⭐
+     favorites and 🕘 recently used. search is always at the top and looks
+     through every emoji. the collections and colors come from
+     js/emoji-creative.js and only point at emoji in js/emoji-data.js.
+
+     where you were is remembered in this browser (moji.library): the way in,
+     the collection and color last opened, and a scroll position for each
+     place. 0.0.6's form browsing was removed: a remembered form opens
+     explore instead. a search is never restored: closing the library clears it,
+     so it always reopens on ordinary browsing. browsing, favoriting and
+     switching never touch the artwork or its history.
+
+     only the place being looked at is built (a few dozen to a few hundred
+     buttons); all builds its 1,400 emoji the first time it is opened and
+     keeps them.
      ======================================================================== */
 
-  let pickerBuilt = false;
-  const pickerSections = [];
-  const pickerIndex = [];
-  let pickerResults = null;
+  const CREATIVE = window.MOJI_CREATIVE || {};
+  const LIBRARY_KEY = 'moji.library';
+  const LIBRARY_VIEWS = ['explore', 'color', 'all', 'favorites', 'recents'];
+  const LUCKY_ID = 'lucky';        // explore's 🎲 lucky draw, in place of a collection id
+  const LUCKY_KEY = 'moji.lucky';  // a shuffled mix, kept for the rest of its day
+  const LUCKY_SIZE = 8;
+  const CARD_TINTS = ['139, 205, 242', '178, 150, 236', '120, 214, 196', '244, 160, 196', '246, 196, 120', '150, 214, 130'];
+  const pickerIndex = [];          // every emoji in the catalog: { emoji, name }
+  const catalogByKey = new Map();  // the emoji without U+FE0F → its catalog entry
+  const emojiKey = (emoji) => emoji.replace(/️/g, '');
+  const pickerSections = [];       // all: { id, section, navButton }
+  let creative = null;             // the creative data, matched to the catalog
+  let allBuilt = false;
   let pickerScrollQueued = false;
+  let librarySaveTimer = null;
+  let pickerOpener = null;         // what had focus before the library opened
 
-  function buildPicker() {
-    if (pickerBuilt) return;
-    pickerBuilt = true;
+  const library = readLibraryState();
 
+  function readLibraryState() {
+    const state = { view: 'explore', collection: null, color: null, scroll: {} };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(LIBRARY_KEY) || 'null');
+      if (saved && typeof saved === 'object') {
+        // anything else (form, from earlier 0.0.6 builds) opens explore
+        if (LIBRARY_VIEWS.includes(saved.view)) state.view = saved.view;
+        ['collection', 'color'].forEach((key) => {
+          if (typeof saved[key] === 'string' && saved[key].length < 40) state[key] = saved[key];
+        });
+        if (saved.scroll && typeof saved.scroll === 'object') {
+          Object.keys(saved.scroll).slice(0, 60).forEach((key) => {
+            if (key === 'form' || key.startsWith('form:')) return;
+            const value = saved.scroll[key];
+            if (key.length < 60 && typeof value === 'number' && Number.isFinite(value) && value >= 0) state.scroll[key] = Math.round(value);
+          });
+        }
+      }
+    } catch (error) { /* a preference; start from explore */ }
+    return state;
+  }
+
+  function saveLibraryState() {
+    clearTimeout(librarySaveTimer);
+    librarySaveTimer = null;
+    try { window.localStorage.setItem(LIBRARY_KEY, JSON.stringify(library)); } catch (error) { /* not kept */ }
+  }
+
+  function queueLibrarySave() {
+    clearTimeout(librarySaveTimer);
+    librarySaveTimer = setTimeout(saveLibraryState, 400);
+  }
+
+  function buildCatalog() {
+    if (pickerIndex.length) return;
+    EMOJI_CATEGORIES.forEach((category) => category.items.forEach(([emoji, name]) => {
+      const entry = { emoji, name };
+      pickerIndex.push(entry);
+      if (!catalogByKey.has(emojiKey(emoji))) catalogByKey.set(emojiKey(emoji), entry);
+    }));
+  }
+
+  // "🪼 🫧 ❄" → catalog entries, in order, once each; unknown emoji skipped
+  function resolveItems(text) {
+    const seen = new Set();
+    const out = [];
+    String(text || '').split(/\s+/).forEach((emoji) => {
+      const entry = emoji && catalogByKey.get(emojiKey(emoji));
+      if (entry && !seen.has(entry.emoji)) {
+        seen.add(entry.emoji);
+        out.push(entry);
+      }
+    });
+    return out;
+  }
+
+  function resolveCreative() {
+    if (creative) return creative;
+    buildCatalog();
+    const list = (value) => (Array.isArray(value) ? value.filter((x) => x && typeof x.id === 'string') : []);
+    creative = {
+      collections: list(CREATIVE.collections).map((c) => ({
+        ...c,
+        entries: resolveItems(c.items),
+        cover: (Array.isArray(c.cover) ? c.cover : [])
+          .map(([emoji, x, y, size, turn]) => ({ entry: catalogByKey.get(emojiKey(String(emoji))), x, y, size, turn: turn || 0 }))
+          .filter((p) => p.entry),
+      })).filter((c) => c.entries.length),
+      colors: list(CREATIVE.colors).map((c) => ({ ...c, entries: resolveItems(c.items), samples: resolveItems(c.sample) })).filter((c) => c.entries.length),
+    };
+    // a remembered choice that no longer exists falls back to its overview
+    if (library.collection !== LUCKY_ID && !creative.collections.some((c) => c.id === library.collection)) library.collection = null;
+    if (!creative.colors.some((c) => c.id === library.color)) library.color = null;
+    return creative;
+  }
+
+  function viewKey() {
+    if (library.view === 'explore') return library.collection ? 'explore:' + library.collection : 'explore';
+    if (library.view === 'color') return library.color ? 'color:' + library.color : 'color';
+    return library.view;
+  }
+
+  const searchQuery = () => dom.pickerSearch.value.trim().toLowerCase();
+
+  // small dom helpers (text is always set as text)
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function emojiGrid(entries) {
+    const items = el('div', 'picker__items');
+    entries.forEach(({ emoji, name }) => items.appendChild(createPickerButton(emoji, name)));
+    return items;
+  }
+
+  function createPickerButton(emoji, name) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'picker__emoji';
+    button.dataset.emoji = emoji;
+    button.setAttribute('aria-label', name);
+    button.textContent = emoji;
+    return button;
+  }
+
+  // a little composition: emoji placed by percent, sized in px, turned
+  function coverArt(points, scale) {
+    const art = el('span', 'lib-art');
+    art.setAttribute('aria-hidden', 'true');
+    points.forEach(({ entry, x, y, size, turn }, i) => {
+      const item = el('span', 'lib-art__item', entry.emoji);
+      item.style.left = x + '%';
+      item.style.top = y + '%';
+      item.style.fontSize = Math.round(size * scale) + 'px';
+      item.style.transform = `translate(-50%, -50%) rotate(${turn}deg)`;
+      item.style.zIndex = String(i + 1);
+      art.appendChild(item);
+    });
+    return art;
+  }
+
+  // a heading for an opened place: back, its name, a line about it
+  function placeHead(backLabel, title, note, count) {
+    const head = el('div', 'lib-head');
+    if (backLabel) {
+      const back = el('button', 'lib-back');
+      back.type = 'button';
+      back.dataset.lib = 'back';
+      back.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 6 8.5 12l6 6"/></svg>';
+      back.append(el('span', '', backLabel));
+      head.appendChild(back);
+    }
+    const text = el('div', 'lib-head__text');
+    text.append(el('h2', 'lib-head__title', title));
+    if (note || count !== undefined) {
+      text.append(el('p', 'lib-head__note', [note, count !== undefined ? `${count} emoji` : ''].filter(Boolean).join(' · ')));
+    }
+    head.appendChild(text);
+    return head;
+  }
+
+  /* the places */
+
+  function exploreContent() {
+    const { collections } = creative;
+    const intro = el('div', 'lib-intro');
+    intro.append(el('h2', 'lib-intro__title', 'discover emojis through unexpected connections.'));
+    const cards = el('div', 'lib-cards');
+    collections.forEach((c, i) => cards.appendChild(collectionCard(c, i)));
+    return [intro, luckyCard(), cards];
+  }
+
+  function collectionCard(collection, index) {
+    const card = el('button', 'lib-card');
+    card.type = 'button';
+    card.dataset.collection = collection.id;
+    card.style.setProperty('--tint', CARD_TINTS[(index + 1) % CARD_TINTS.length]);
+    card.setAttribute('aria-label', `${collection.name}: ${collection.entries.length} emoji`);
+    const points = collection.cover.length ? collection.cover
+      : collection.entries.slice(0, 3).map((entry, i) => ({ entry, x: 28 + i * 22, y: 50, size: 34, turn: 0 }));
+    card.appendChild(coverArt(points, 1));
+    const text = el('span', 'lib-card__text');
+    text.setAttribute('aria-hidden', 'true');
+    text.append(el('span', 'lib-card__name', collection.name));
+    if (collection.note) text.append(el('span', 'lib-card__note', collection.note));
+    card.appendChild(text);
+    return card;
+  }
+
+  /* 🎲 lucky draw: eight emoji from the whole catalog. today's mix comes
+     from the local calendar date (the same all day, on this device, with no
+     network); 🎲 shuffle deals another mix, which is kept (moji.lucky) until
+     the date changes, then today's mix is back. "today's mix" brings it back
+     sooner. nothing to score or finish. */
+
+  const lucky = { day: '', daily: [], shuffled: null, midnightTimer: null };
+
+  function localDay(date = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  // a small seeded generator (mulberry32) from a string
+  function seededRandom(text) {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    let a = h >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function dealLucky(random, avoid = []) {
+    buildCatalog();
+    const skip = new Set(avoid);
+    const picked = new Map();
+    let guard = 0;
+    while (picked.size < LUCKY_SIZE && guard++ < 1000) {
+      const entry = pickerIndex[Math.floor(random() * pickerIndex.length)];
+      if (entry && !picked.has(emojiKey(entry.emoji)) && !skip.has(entry.emoji)) picked.set(emojiKey(entry.emoji), entry);
+    }
+    return [...picked.values()];
+  }
+
+  // brings the mixes up to date with the calendar (also across midnight)
+  function refreshLucky() {
+    const today = localDay();
+    if (lucky.day === today) return false;
+    lucky.day = today;
+    lucky.daily = dealLucky(seededRandom('moji lucky draw ' + today));
+    lucky.shuffled = null;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(LUCKY_KEY) || 'null');
+      if (saved && saved.day === today && Array.isArray(saved.items)) {
+        const entries = resolveItems(saved.items.filter((x) => typeof x === 'string').slice(0, LUCKY_SIZE).join(' '));
+        if (entries.length === LUCKY_SIZE) lucky.shuffled = entries;
+      } else if (saved) window.localStorage.removeItem(LUCKY_KEY);
+    } catch (error) { /* no shuffle kept */ }
+    scheduleLuckyMidnight();
+    return true;
+  }
+
+  function scheduleLuckyMidnight() {
+    clearTimeout(lucky.midnightTimer);
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+    // a long timer can drift or sleep with the device; visibility and every
+    // render check the date again, this is only for a library left open
+    lucky.midnightTimer = setTimeout(() => {
+      if (refreshLucky() && openPanel === 'picker' && library.view === 'explore' && !searchQuery()) renderLibrary();
+      else scheduleLuckyMidnight();
+    }, Math.min(next - now, 6 * 60 * 60 * 1000));
+  }
+
+  const luckyEntries = () => lucky.shuffled || lucky.daily;
+
+  function shuffleLucky() {
+    const random = () => {
+      const buffer = new Uint32Array(1);
+      (window.crypto || {}).getRandomValues ? window.crypto.getRandomValues(buffer) : (buffer[0] = Math.random() * 4294967296);
+      return buffer[0] / 4294967296;
+    };
+    lucky.shuffled = dealLucky(random, luckyEntries().map((e) => e.emoji));
+    try {
+      window.localStorage.setItem(LUCKY_KEY, JSON.stringify({ day: lucky.day, items: lucky.shuffled.map((e) => e.emoji) }));
+    } catch (error) { /* kept for this visit only */ }
+  }
+
+  function backToTodaysMix() {
+    lucky.shuffled = null;
+    try { window.localStorage.removeItem(LUCKY_KEY); } catch (error) { /* nothing kept */ }
+  }
+
+  function luckyCard() {
+    const card = el('button', 'lib-card lib-card--featured lib-card--lucky');
+    card.type = 'button';
+    card.dataset.collection = LUCKY_ID;
+    card.style.setProperty('--tint', CARD_TINTS[0]);
+    card.setAttribute('aria-label', 'lucky draw: a handful of unexpected emojis. what will you make with them? a fresh mix every day');
+    const mix = luckyEntries();
+    const spots = [[18, 30, 30, -12], [80, 26, 32, 10], [24, 74, 34, 8], [78, 72, 30, -10], [62, 48, 24, 16]];
+    const points = [{ entry: { emoji: '🎲' }, x: 48, y: 50, size: 54, turn: -10 }]
+      .concat(mix.slice(0, spots.length).map((entry, i) => ({ entry, x: spots[i][0], y: spots[i][1], size: spots[i][2], turn: spots[i][3] })));
+    // the dice sits on top of the mix
+    points.push(points.shift());
+    card.appendChild(coverArt(points, 1.1));
+    const text = el('span', 'lib-card__text');
+    text.setAttribute('aria-hidden', 'true');
+    text.append(el('span', 'lib-card__name', '🎲 lucky draw'),
+      el('span', 'lib-card__note', 'a handful of unexpected emojis. what will you make with them?'),
+      el('span', 'lib-card__badge', 'a fresh mix every day'));
+    card.appendChild(text);
+    return card;
+  }
+
+  function luckyContent() {
+    const head = placeHead('explore', '🎲 lucky draw', 'a handful of unexpected emojis. what will you make with them?');
+    const which = el('p', 'lib-lucky__which', lucky.shuffled ? 'your shuffle · today’s mix is still here for you' : 'today’s mix · a fresh mix every day');
+    const actions = el('div', 'lib-lucky__actions');
+    const shuffle = el('button', 'lib-lucky__shuffle');
+    shuffle.type = 'button';
+    shuffle.dataset.lib = 'shuffle';
+    shuffle.append(el('span', '', '🎲'), el('span', '', 'shuffle'));
+    shuffle.firstChild.setAttribute('aria-hidden', 'true');
+    actions.appendChild(shuffle);
+    if (lucky.shuffled) {
+      const today = el('button', 'lib-lucky__today', 'today’s mix');
+      today.type = 'button';
+      today.dataset.lib = 'today';
+      actions.appendChild(today);
+    }
+    const grid = emojiGrid(luckyEntries());
+    grid.classList.add('lib-lucky__grid');
+    return [head, which, grid, actions];
+  }
+
+  function collectionContent() {
+    if (library.collection === LUCKY_ID) return luckyContent();
+    const c = creative.collections.find((x) => x.id === library.collection);
+    return [placeHead('explore', c.name, c.note, c.entries.length), emojiGrid(c.entries)];
+  }
+
+  function paletteContent() {
+    const intro = el('div', 'lib-intro');
+    intro.append(el('h2', 'lib-intro__title', 'pick a color'),
+      el('p', 'lib-intro__note', 'emoji whose color does most of the talking. it can look a little different on every device.'));
+    const palette = el('div', 'lib-palette');
+    creative.colors.forEach((c) => {
+      const swatch = el('button', 'lib-swatch');
+      swatch.type = 'button';
+      swatch.dataset.color = c.id;
+      swatch.setAttribute('aria-label', `${c.label}: ${c.entries.length} emoji`);
+      const chip = el('span', 'lib-swatch__chip');
+      chip.style.background = c.swatch;
+      chip.dataset.tone = c.id;
+      const sample = el('span', 'lib-swatch__sample', (c.samples.length ? c.samples : c.entries).slice(0, 3).map((e) => e.emoji).join(''));
+      swatch.append(chip, el('span', 'lib-swatch__label', c.label), sample);
+      [...swatch.children].forEach((child) => child.setAttribute('aria-hidden', 'true'));
+      palette.appendChild(swatch);
+    });
+    return [intro, palette];
+  }
+
+  function colorContent() {
+    const c = creative.colors.find((x) => x.id === library.color);
+    return [placeHead('', c.label, '', c.entries.length), emojiGrid(c.entries)];
+  }
+
+  function personalContent(kind) {
+    const list = kind === 'favorites' ? favorites : recents;
+    const head = placeHead('', kind === 'favorites' ? 'favorites' : 'recently used',
+      kind === 'favorites' ? 'hold an emoji (or right-click it) to add or remove' : 'the emoji you last placed or drew with');
+    if (!list.length) {
+      const hint = el('p', 'picker__hint', kind === 'favorites'
+        ? '⭐ nothing here yet. hold any emoji in the library (or right-click it) to keep it here.'
+        : '🕘 nothing yet. emoji you place or draw with show up here.');
+      return [head, hint];
+    }
+    return [head, emojiGrid(list.map((emoji) => ({ emoji, name: emojiLabel(emoji) })))];
+  }
+
+  function viewContent() {
+    switch (library.view) {
+      case 'explore': return library.collection ? collectionContent() : exploreContent();
+      case 'color': return library.color ? colorContent() : paletteContent();
+      case 'favorites': return personalContent('favorites');
+      default: return personalContent('recents');
+    }
+  }
+
+  // the strip under the tabs: switch color without going back
+  function renderStrip() {
+    const strip = dom.pickerStrip;
+    const colors = library.view === 'color' && library.color;
+    strip.hidden = !colors;
+    if (strip.hidden) return;
+    const keepScroll = strip.dataset.kind === library.view ? strip.scrollLeft : 0;
+    strip.dataset.kind = library.view;
+    strip.setAttribute('aria-label', 'colors');
+    strip.textContent = '';
+    const back = el('button', 'lib-chip lib-chip--back');
+    back.type = 'button';
+    back.dataset.lib = 'back';
+    back.setAttribute('aria-label', 'all colors');
+    back.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 6 8.5 12l6 6"/></svg>';
+    strip.appendChild(back);
+    let active = null;
+    creative.colors.forEach((item) => {
+      const chip = el('button', 'lib-chip');
+      chip.type = 'button';
+      const on = item.id === library.color;
+      chip.setAttribute('aria-pressed', String(on));
+      chip.dataset.color = item.id;
+      const dot = el('span', 'lib-chip__dot');
+      dot.style.background = item.swatch;
+      dot.dataset.tone = item.id;
+      dot.setAttribute('aria-hidden', 'true');
+      chip.append(dot);
+      chip.append(el('span', 'lib-chip__label', item.label));
+      if (on) active = chip;
+      strip.appendChild(chip);
+    });
+    strip.scrollLeft = keepScroll;
+    if (active) {
+      // the active one in view, without scrolling anything else
+      const left = active.offsetLeft - 8;
+      const right = active.offsetLeft + active.offsetWidth + 8;
+      if (left < strip.scrollLeft) strip.scrollLeft = left;
+      else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+    }
+  }
+
+  function renderSearchResults(query) {
+    dom.pickerStrip.hidden = true;
+    dom.pickerCategories.hidden = true;
+    dom.pickerAll.hidden = true;
+    dom.pickerView.hidden = false;
+    const terms = query.split(/\s+/);
+    const matches = pickerIndex.filter(({ emoji, name }) =>
+      emoji === query || emojiKey(emoji) === emojiKey(query) || terms.every((term) => name.includes(term)));
+    const head = placeHead('', matches.length ? `found ${matches.length}` : 'nothing found', '');
+    if (!matches.length) {
+      dom.pickerView.replaceChildren(head, el('p', 'picker__empty', `no emoji called “${dom.pickerSearch.value.trim()}”. try another word, or browse by color.`));
+    } else {
+      dom.pickerView.replaceChildren(head, emojiGrid(matches));
+      markFavorites(dom.pickerView);
+    }
+    dom.pickerGrid.scrollTop = 0;
+  }
+
+  function renderLibrary() {
+    resolveCreative();
+    refreshLucky();
+    const query = searchQuery();
+    dom.picker.dataset.view = library.view;
+    dom.picker.dataset.searching = String(Boolean(query));
+    dom.pickerTabs.querySelectorAll('[data-view]').forEach((tab) => {
+      tab.setAttribute('aria-pressed', String(!query && tab.dataset.view === library.view));
+    });
+    if (query) {
+      renderSearchResults(query);
+      return;
+    }
+    renderStrip();
+    const all = library.view === 'all';
+    dom.pickerAll.hidden = !all;
+    dom.pickerView.hidden = all;
+    dom.pickerCategories.hidden = !all;
+    if (all) {
+      buildAllSections();
+      markFavorites(dom.pickerAll);
+    } else {
+      dom.pickerView.replaceChildren(...viewContent());
+      markFavorites(dom.pickerView);
+    }
+    dom.pickerGrid.scrollTop = library.scroll[viewKey()] || 0;
+    if (all) updateActiveCategory();
+  }
+
+  // go somewhere in the library (search, if any, is cleared)
+  function showLibrary(changes) {
+    if (dom.pickerSearch.value) dom.pickerSearch.value = '';
+    Object.assign(library, changes);
+    queueLibrarySave();
+    renderLibrary();
+  }
+
+  function onPickerTabClick(event) {
+    const tab = event.target.closest('[data-view]');
+    if (!tab) return;
+    const view = tab.dataset.view;
+    const changes = { view };
+    // the tab already open (and not searching): back to its overview
+    if (view === library.view && !searchQuery()) {
+      if (view === 'explore') changes.collection = null;
+      if (view === 'color') changes.color = null;
+    }
+    showLibrary(changes);
+  }
+
+  // cards, swatches, chips and back buttons (in the strip or the content)
+  function onLibraryChoice(target) {
+    const card = target.closest('[data-collection], [data-color], [data-lib]');
+    if (!card) return false;
+    if (card.dataset.collection) showLibrary({ view: 'explore', collection: card.dataset.collection });
+    else if (card.dataset.color) showLibrary({ view: 'color', color: card.dataset.color });
+    else if (card.dataset.lib === 'back') {
+      if (library.view === 'explore') showLibrary({ collection: null });
+      else if (library.view === 'color') showLibrary({ color: null });
+    } else if (card.dataset.lib === 'shuffle' || card.dataset.lib === 'today') {
+      if (card.dataset.lib === 'shuffle') shuffleLucky();
+      else backToTodaysMix();
+      renderLibrary();
+      const again = dom.pickerView.querySelector(`[data-lib="${'shuffle'}"]`);
+      if (again) again.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function onPickerStripClick(event) {
+    onLibraryChoice(event.target);
+  }
+
+  /* all: the familiar categories, built once */
+
+  function buildAllSections() {
+    if (allBuilt) return;
+    allBuilt = true;
     const navFragment = document.createDocumentFragment();
     const gridFragment = document.createDocumentFragment();
-
-    // ⭐ favorites and 🕘 recently used come first; their items are filled in
-    // from this browser's preferences (renderPersonalSections)
-    PERSONAL_SECTIONS.forEach(({ id, label, icon }) => {
-      const navButton = document.createElement('button');
-      navButton.type = 'button';
-      navButton.className = 'tool-button picker__category';
-      navButton.dataset.category = id;
-      navButton.setAttribute('aria-label', label);
-      navButton.innerHTML = '<span class="emoji-icon" aria-hidden="true"></span>';
-      navButton.firstChild.textContent = icon;
-      navFragment.appendChild(navButton);
-      const section = document.createElement('section');
-      section.className = 'picker__section';
-      section.dataset.category = id;
-      const title = document.createElement('h2');
-      title.className = 'picker__section-title';
-      title.textContent = label;
-      const items = document.createElement('div');
-      items.className = 'picker__items';
-      section.append(title, items);
-      gridFragment.appendChild(section);
-      pickerSections.push({ id, section, navButton, items });
-    });
-
     EMOJI_CATEGORIES.forEach((category) => {
       const navButton = document.createElement('button');
       navButton.type = 'button';
@@ -2614,41 +5057,86 @@
       navButton.innerHTML = '<span class="emoji-icon" aria-hidden="true"></span>';
       navButton.firstChild.textContent = category.icon;
       navFragment.appendChild(navButton);
-
-      const section = document.createElement('section');
-      section.className = 'picker__section';
+      const section = el('section', 'picker__section');
       section.dataset.category = category.id;
-      const title = document.createElement('h2');
-      title.className = 'picker__section-title';
-      title.textContent = category.label;
-      const items = document.createElement('div');
-      items.className = 'picker__items';
-      category.items.forEach(([emoji, name]) => {
-        items.appendChild(createPickerButton(emoji, name));
-        pickerIndex.push({ emoji, name });
-      });
-      section.append(title, items);
+      section.append(el('h2', 'picker__section-title', category.label), emojiGrid(category.items.map(([emoji, name]) => ({ emoji, name }))));
       gridFragment.appendChild(section);
       pickerSections.push({ id: category.id, section, navButton });
     });
-
-    pickerResults = document.createElement('section');
-    pickerResults.className = 'picker__section picker__results';
-    pickerResults.hidden = true;
-    gridFragment.appendChild(pickerResults);
-
     dom.pickerCategories.appendChild(navFragment);
-    dom.pickerGrid.appendChild(gridFragment);
-    renderPersonalSections();
-    setActiveCategory(pickerSections[0].id);
+    dom.pickerAll.appendChild(gridFragment);
+  }
+
+  function setActiveCategory(id) {
+    pickerSections.forEach(({ id: sectionId, navButton }) => {
+      navButton.setAttribute('aria-current', String(sectionId === id));
+    });
+  }
+
+  function updateActiveCategory() {
+    if (!pickerSections.length) return;
+    const top = dom.pickerGrid.scrollTop + 8;
+    let current = pickerSections[0];
+    for (const entry of pickerSections) if (entry.section.offsetTop <= top) current = entry;
+    setActiveCategory(current.id);
+  }
+
+  function onPickerCategoryClick(event) {
+    const button = event.target.closest('[data-category]');
+    if (!button) return;
+    const entry = pickerSections.find((s) => s.id === button.dataset.category);
+    if (!entry) return;
+    dom.pickerGrid.scrollTop = entry.section.offsetTop;
+    setActiveCategory(entry.id);
+  }
+
+  // every scroll is remembered for the place being looked at (not for
+  // search results)
+  function onPickerScroll() {
+    if (pickerScrollQueued || searchQuery() || dom.picker.hidden) return;
+    pickerScrollQueued = true;
+    requestAnimationFrame(() => {
+      pickerScrollQueued = false;
+      if (searchQuery() || dom.picker.hidden || !dom.picker.classList.contains('is-open')) return;
+      library.scroll[viewKey()] = Math.round(dom.pickerGrid.scrollTop);
+      queueLibrarySave();
+      if (library.view === 'all') updateActiveCategory();
+    });
+  }
+
+  function applyPickerSearch() {
+    renderLibrary();
+  }
+
+  function onPickerSearchKeyDown(event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      dom.pickerSearch.blur(); // the on-screen keyboard steps aside for the results
+    }
+  }
+
+  function onPickerGridClick(event) {
+    // the press that opened the ⭐ bubble does not also place the emoji
+    if (suppressPickerClick) {
+      suppressPickerClick = false;
+      return;
+    }
+    if (closeFavoritePop()) return;
+    const button = event.target.closest('[data-emoji]');
+    if (button) {
+      selectMaterial(button.dataset.emoji);
+      return;
+    }
+    onLibraryChoice(event.target);
   }
 
   /* 12b. favorites and recently used
      ------------------------------------------------------------------------
      preferences of this browser, shared by every project and never part of
-     the artwork or its history. favorites: hold an emoji in the picker (or
-     right-click it) for ⭐ add / ☆ remove. recents: the last emoji actually
-     placed on a canvas, newest first, without repeats.
+     the artwork or its history. favorites: hold an emoji anywhere in the
+     library (or right-click it) for ⭐ add / ☆ remove. recents: the last
+     emoji actually placed or drawn with on a canvas, newest first, without
+     repeats. one list each, for placing and drawing alike.
      ======================================================================== */
 
   const FAVORITES_KEY = 'moji.favorites';
@@ -2656,10 +5144,6 @@
   const RECENTS_LIMIT = 30;
   const FAVORITES_LIMIT = 200;
   const PICKER_HOLD_MS = 450;
-  const PERSONAL_SECTIONS = [
-    { id: 'favorites', label: 'favorites', icon: '⭐', empty: '⭐ hold an emoji (or right-click it) to make it a favorite' },
-    { id: 'recents', label: 'recently used', icon: '🕘', empty: '' }, // hidden until something is placed
-  ];
   let favorites = readList(FAVORITES_KEY, FAVORITES_LIMIT);
   let recents = readList(RECENTS_KEY, RECENTS_LIMIT);
   let pickerHold = null;          // { timer, button, x, y }
@@ -2684,31 +5168,22 @@
     return name === 'emoji' ? emoji : name;
   }
 
+  // favorites or recents changed: the open list follows (scroll kept)
   function renderPersonalSections() {
-    if (!pickerBuilt) return;
-    PERSONAL_SECTIONS.forEach(({ id, empty }) => {
-      const entry = pickerSections.find((s) => s.id === id);
-      const list = id === 'favorites' ? favorites : recents;
-      entry.items.textContent = '';
-      // empty: recents stay out of sight; favorites shrink to one hint line
-      entry.section.dataset.empty = String(list.length === 0);
-      if (id === 'recents') entry.navButton.hidden = list.length === 0;
-      if (list.length === 0 && empty) {
-        const hint = document.createElement('p');
-        hint.className = 'picker__hint';
-        hint.textContent = empty;
-        entry.items.appendChild(hint);
-      } else {
-        list.forEach((emoji) => entry.items.appendChild(createPickerButton(emoji, emojiLabel(emoji))));
-      }
-    });
-    markFavorites();
+    if (openPanel !== 'picker' || searchQuery()) {
+      if (openPanel === 'picker') markFavorites();
+      return;
+    }
+    if (library.view === 'favorites' || library.view === 'recents') {
+      library.scroll[viewKey()] = Math.round(dom.pickerGrid.scrollTop);
+      renderLibrary();
+    } else markFavorites();
   }
 
-  // the small ⭐ on every copy of a favorite emoji in the picker
-  function markFavorites() {
+  // the small ⭐ on every copy of a favorite emoji in the library
+  function markFavorites(root = dom.pickerGrid) {
     const set = new Set(favorites);
-    dom.pickerGrid.querySelectorAll('.picker__emoji').forEach((button) => {
+    root.querySelectorAll('.picker__emoji').forEach((button) => {
       const on = set.has(button.dataset.emoji);
       if ((button.dataset.favorite === 'true') !== on) button.dataset.favorite = String(on);
     });
@@ -2794,133 +5269,143 @@
     closeFavoritePop();
   }
 
-  function createPickerButton(emoji, name) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'picker__emoji';
-    button.dataset.emoji = emoji;
-    button.setAttribute('aria-label', name);
-    button.textContent = emoji;
-    return button;
-  }
-
-  function openPicker() {
-    buildPicker();
+  // opens where it was left (see 12); placing or drawing continues with
+  // whatever is chosen, with no extra step
+  function openPicker(opener = null) {
     if (openPanel === 'picker') return;
     closePanel();
+    const active = document.activeElement;
+    // safari doesn't focus a tapped button, so the caller may name it
+    pickerOpener = active && active !== document.body && !dom.picker.contains(active) ? active : opener;
     setOpenPanel('picker');
-    dom.picker.dataset.size = 'compact';
-    dom.pickerGrabber.setAttribute('aria-label', 'expand emoji picker');
+    setPickerSize('compact');
+    // the open toolbox would sit on the library (the intro keeps it open:
+    // it points at the toolbox while the first emoji is chosen)
+    if (!tour.step && dom.tools.dataset.expanded === 'true') setToolsExpanded(false);
     showAnimated(dom.picker);
+    renderLibrary();
     dom.picker.focus({ preventScroll: true });
+    frameBesideLibrary();
   }
+
+  // wide screens: the library stands at the side (css), so the view slides
+  // the canvas into the space beside it while browsing, and back afterwards
+  // (unless you moved the view yourself meanwhile). only the view changes;
+  // the artwork, its position and its history never do.
+  const librarySideQuery = window.matchMedia('(min-width: 900px) and (min-height: 560px)');
+  let libraryView = null; // { saved, target } while the view was moved for the library
+
+  function frameBesideLibrary() {
+    libraryView = null;
+    if (!librarySideQuery.matches) return;
+    const canvas = scene().canvas;
+    const panelLeft = viewportWidth - dom.picker.offsetWidth - parseFloat(getComputedStyle(dom.picker).right || '0');
+    const area = { left: 16, right: panelLeft - 16, top: topControlsBottom() + 12, bottom: dom.timelineBar.offsetTop - 12 };
+    if (area.right - area.left < 160 || area.bottom - area.top < 160) return;
+    const half = { w: (canvas.width / 2) * view.scale, h: (canvas.height / 2) * view.scale };
+    if (view.tx + half.w <= area.right + 1) return; // already clear of it
+    const scale = Math.min(view.scale, (area.right - area.left) / canvas.width, (area.bottom - area.top) / canvas.height);
+    const target = { scale, tx: (area.left + area.right) / 2, ty: (area.top + area.bottom) / 2 };
+    libraryView = { saved: { scale: view.scale, tx: view.tx, ty: view.ty }, target };
+    glideViewTo(target);
+  }
+
+  function restoreAfterLibrary() {
+    if (!libraryView) return;
+    const { saved, target } = libraryView;
+    libraryView = null;
+    const untouched = Math.abs(view.scale - target.scale) < 1e-6 && Math.abs(view.tx - target.tx) < 0.5 && Math.abs(view.ty - target.ty) < 0.5;
+    if (untouched || viewAnimation) glideViewTo(saved);
+  }
+
+  // closing: the search is let go, where you were is kept, and keyboard
+  // focus goes back to what opened the library (if it is still showing)
+  function onPickerClosed() {
+    restoreAfterLibrary();
+    dom.picker.classList.remove('is-dragging');
+    dom.picker.style.removeProperty('--drag-y');
+    if (dom.pickerSearch.value) dom.pickerSearch.value = '';
+    saveLibraryState();
+    const active = document.activeElement;
+    if (active && dom.picker.contains(active)) {
+      const opener = pickerOpener;
+      // the toolbox folded away while browsing: its 🎨 instead
+      if (opener && dom.toolsRow.contains(opener) && dom.tools.dataset.expanded !== 'true') dom.toolsAnchor.focus({ preventScroll: true });
+      else if (opener && opener.isConnected && opener.getClientRects().length && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+      else active.blur();
+      if (document.activeElement === active) active.blur();
+    }
+    pickerOpener = null;
+  }
+
+  // short phones open the library at full height (see the css), so the
+  // grabber there only drags it closed: the × button says that to a screen
+  // reader, and the grabber leaves the tab order
+  const shortScreenQuery = window.matchMedia('(max-height: 660px)');
 
   function setPickerSize(size) {
     dom.picker.dataset.size = size;
     dom.pickerGrabber.setAttribute('aria-label',
-      size === 'expanded' ? 'shrink emoji picker' : 'expand emoji picker');
-  }
-
-  function setActiveCategory(id) {
-    pickerSections.forEach(({ id: sectionId, navButton }) => {
-      navButton.setAttribute('aria-current', String(sectionId === id));
-    });
-  }
-
-  function onPickerCategoryClick(event) {
-    const button = event.target.closest('[data-category]');
-    if (!button) return;
-    if (dom.pickerSearch.value) {
-      dom.pickerSearch.value = '';
-      applyPickerSearch();
-    }
-    const entry = pickerSections.find((s) => s.id === button.dataset.category);
-    if (!entry) return;
-    dom.pickerGrid.scrollTop = entry.section.offsetTop;
-    setActiveCategory(entry.id);
-  }
-
-  function onPickerScroll() {
-    if (pickerScrollQueued || dom.pickerSearch.value) return;
-    pickerScrollQueued = true;
-    requestAnimationFrame(() => {
-      pickerScrollQueued = false;
-      const top = dom.pickerGrid.scrollTop + 8;
-      let current = pickerSections[0];
-      for (const entry of pickerSections) {
-        if (entry.section.offsetParent && entry.section.offsetTop <= top) current = entry; // skips hidden sections
-      }
-      setActiveCategory(current.id);
-    });
-  }
-
-  function applyPickerSearch() {
-    const query = dom.pickerSearch.value.trim().toLowerCase();
-    const searching = query.length > 0;
-    pickerSections.forEach(({ section }) => { section.hidden = searching; });
-    pickerResults.hidden = !searching;
-    if (!searching) return;
-
-    const terms = query.split(/\s+/);
-    const matches = pickerIndex.filter(({ emoji, name }) =>
-      emoji === query || terms.every((term) => name.includes(term)));
-
-    pickerResults.textContent = '';
-    if (matches.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'picker__empty';
-      empty.textContent = 'no matching emoji';
-      pickerResults.appendChild(empty);
-    } else {
-      const items = document.createElement('div');
-      items.className = 'picker__items';
-      matches.forEach(({ emoji, name }) => items.appendChild(createPickerButton(emoji, name)));
-      pickerResults.appendChild(items);
-      markFavorites();
-    }
-    dom.pickerGrid.scrollTop = 0;
-  }
-
-  function onPickerGridClick(event) {
-    // the press that opened the ⭐ bubble does not also place the emoji
-    if (suppressPickerClick) {
-      suppressPickerClick = false;
-      return;
-    }
-    if (closeFavoritePop()) return;
-    const button = event.target.closest('[data-emoji]');
-    if (button) selectMaterial(button.dataset.emoji);
+      size === 'expanded' ? 'make the emoji library shorter' : 'make the emoji library taller');
+    const onlyDrags = shortScreenQuery.matches;
+    dom.pickerGrabber.tabIndex = onlyDrags ? -1 : 0;
+    dom.pickerGrabber.toggleAttribute('aria-hidden', onlyDrags);
   }
 
   // grabber: tap toggles size; drag up expands, drag down shrinks or closes
   function setupPickerGrabber() {
+    // back from another app after midnight: today's lucky draw, not yesterday's
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (refreshLucky() && openPanel === 'picker' && library.view === 'explore' && !searchQuery()) renderLibrary();
+    });
     let startY = null;
     let dragged = false;
 
+    // only the header's empty parts and the grabber drag the sheet: the
+    // search field, tabs, strips, close button and the scrolling emoji never do
+    const draggable = () => !librarySideQuery.matches;
+    const settle = () => {
+      dom.picker.classList.remove('is-dragging');
+      dom.picker.style.transform = '';
+    };
+
     dom.pickerHeader.addEventListener('pointerdown', (event) => {
-      if (event.target.closest('input, [data-category]')) return;
+      if (!draggable() || event.target.closest('input, button:not(.picker__grabber), .picker__tabs, .picker__strip, .picker__categories')) return;
       startY = event.clientY;
       dragged = false;
+      try { dom.pickerHeader.setPointerCapture(event.pointerId); } catch (e) { /* synthetic pointer */ }
     });
 
     dom.pickerHeader.addEventListener('pointermove', (event) => {
       if (startY === null) return;
-      if (Math.abs(event.clientY - startY) > TAP_SLOP) dragged = true;
+      const dy = event.clientY - startY;
+      if (Math.abs(dy) > TAP_SLOP) dragged = true;
+      // downward the sheet follows the finger; upward it only grows on release
+      if (dragged && dy > 0 && !reducedMotion.matches) {
+        dom.picker.classList.add('is-dragging');
+        dom.picker.style.transform = `translateY(${dy}px)`;
+      }
     });
 
     const finish = (event) => {
       if (startY === null) return;
       const dy = event.clientY - startY;
       startY = null;
+      settle();
       if (!dragged) return;
       if (dy < -30) setPickerSize('expanded');
-      else if (dy > 30) {
-        if (dom.picker.dataset.size === 'expanded') setPickerSize('compact');
+      else if (dy > 60) {
+        if (dom.picker.dataset.size === 'expanded' && !shortScreenQuery.matches && dy < dom.picker.offsetHeight * 0.45) setPickerSize('compact');
         else closePanel();
       }
     };
     dom.pickerHeader.addEventListener('pointerup', finish);
-    dom.pickerHeader.addEventListener('pointercancel', () => { startY = null; });
+    dom.pickerHeader.addEventListener('pointercancel', () => {
+      startY = null;
+      settle();
+    });
+    dom.picker.querySelector('.picker__close').addEventListener('click', () => closePanel());
 
     dom.pickerGrabber.addEventListener('click', () => {
       if (dragged) {
@@ -3048,10 +5533,8 @@
       exportPng();
     } else if (kind === 'moji') {
       exportCurrentMoji();
-    } else if (kind === 'gif') {
-      setToolsExpanded(false);
-      openTimeline();
-      enterAnimMode();
+    } else if (kind === 'animation') {
+      openAnimate('export');
     }
   }
 
@@ -3192,7 +5675,25 @@
         gesture.closesTimeline = timeline.open && !closed;
         return;
       }
-      if (mode !== 'idle') {
+      // a preview being adjusted: its handles move, anything else only
+      // navigates (taps never select or place meanwhile)
+      if (preview.kind) {
+        const previewHandle = previewHandleAt(p);
+        if (previewHandle) {
+          gesture.kind = 'preview-handle';
+          preview.handle = previewHandle;
+          requestRender();
+        } else gesture.kind = 'navigate';
+        return;
+      }
+      // drawing: every stroke draws, over emoji too
+      if (mode === 'draw') {
+        gesture.kind = 'draw-stroke';
+        beginStroke(p);
+        return;
+      }
+      // place anywhere: every tap places (place & move edits as in idle)
+      if (mode !== 'idle' && !placeAndMove()) {
         gesture.kind = 'mode-tap';
         return;
       }
@@ -3219,6 +5720,9 @@
     if (!gesture) return;
     cancelLongPress();
     gesture.closesTimeline = false; // two fingers zoom; never a closing tap
+    // a second finger: the stroke (or handle drag) gives way to zooming
+    if (gesture.kind === 'draw-stroke') discardStroke();
+    if (gesture.kind === 'preview-handle') preview.handle = null;
 
     // a resting first finger on empty space + taps with another finger
     // builds a multiple selection
@@ -3277,6 +5781,12 @@
         if (isPrimary && moved) {
           cancelLongPress();
           // (editing stays as it was, so later taps still cycle overlaps)
+          const grabbed = gesture.hits.some((o) => selection.ids.has(o.id));
+          // place & move: dragging any emoji moves it straight away
+          if (!gesture.shift && !grabbed && placeAndMove()) {
+            const inSelection = gesture.hits.find((o) => selection.ids.has(o.id));
+            setSelection(unitIds(inSelection || gesture.hits[0]));
+          }
           if (!gesture.shift && gesture.hits.some((o) => selection.ids.has(o.id)) && beginTransform()) {
             gesture.kind = 'drag';
             dragTo(pointer);
@@ -3284,6 +5794,12 @@
             gesture.kind = gesture.mouse ? 'pan' : 'idle-move';
           }
         }
+        break;
+      case 'draw-stroke':
+        if (isPrimary) extendStroke(p);
+        break;
+      case 'preview-handle':
+        if (isPrimary) dragPreviewHandle(p);
         break;
       case 'press-empty':
       case 'mode-tap':
@@ -3364,6 +5880,20 @@
     gesture.pair = pair;
   }
 
+  function cancelStagePointer(id) {
+    const pointer = pointers.get(id);
+    if (!pointer) return;
+    try { dom.stage.releasePointerCapture(id); } catch (e) { /* already released */ }
+    onStagePointerEnd({ pointerId: id, type: 'pointercancel', clientX: pointer.x + stageLeft, clientY: pointer.y + stageTop });
+  }
+
+  function cancelActiveGestures() {
+    Array.from(pointers.keys()).forEach(cancelStagePointer);
+    if (layers.drag) cancelLayerDrag();
+    cancelPickerHold();
+    if (scrubStop) scrubStop();
+  }
+
   function onStagePointerEnd(event) {
     const pointer = pointers.get(event.pointerId);
     if (!pointer) return;
@@ -3409,13 +5939,24 @@
       case 'mode-tap':
         if (tap) handleModeTap(p.x, p.y);
         break;
+      case 'draw-stroke':
+        // released: the emoji go along it (a cancelled stroke leaves nothing)
+        endStroke(event.type === 'pointerup' && event.pointerId === gesture.primaryId);
+        break;
+      case 'preview-handle':
+        preview.handle = null;
+        requestRender();
+        break;
       case 'press-object':
         if (tap) handleObjectTap(p.x, p.y, gesture.hits, gesture.shift);
         break;
       case 'press-empty':
         if (tap && !gesture.shift) {
-          clearSelection();
-          onEmptyTap(p.x, p.y);
+          if (placeAndMove()) placeOnEmptyTap(p.x, p.y);
+          else {
+            clearSelection();
+            onEmptyTap(p.x, p.y);
+          }
         }
         break;
       case 'multi':
@@ -3460,8 +6001,7 @@
         Math.hypot(sx - previous.x, sy - previous.y) > DOUBLE_TAP_RADIUS) return;
     lastEmptyTap = null;
     const point = screenToWorld(sx, sy);
-    const c = doc.canvas;
-    if (outsideAlpha <= 0.01 && (Math.abs(point.x) > c.width / 2 || Math.abs(point.y) > c.height / 2)) return;
+    if (hiddenByMask(point)) return;
     if (lastMaterial) {
       const object = placeEmoji(lastMaterial, point.x, point.y);
       setSelection([object.id]);
@@ -3471,15 +6011,37 @@
     }
   }
 
+  // place & move: empty space gets one more of the emoji, selected so it can
+  // be moved, resized or rotated straight away. while the intro asks to move
+  // the first emoji, a tap that just misses it places nothing (it would
+  // otherwise add a second emoji by accident)
+  function placeOnEmptyTap(sx, sy) {
+    if (tour.step === 3 && doc.objects.some((o) => o.id === tour.objectId)) {
+      showCaption('drag the emoji itself to move it', dom.placerToggle);
+      return;
+    }
+    const point = screenToWorld(sx, sy);
+    if (hiddenByMask(point)) return;
+    const object = placeEmoji(placing.emoji, point.x, point.y);
+    placing.lastId = object.id;
+    setSelection([object.id]);
+  }
+
+  // outside the canvas while its mask hides the workspace: an emoji placed
+  // there would be invisible (and out of reach), so nothing is placed
+  function hiddenByMask(point) {
+    const c = doc.canvas;
+    return outsideAlpha <= 0.01 && (Math.abs(point.x) > c.width / 2 || Math.abs(point.y) > c.height / 2);
+  }
+
   function handleModeTap(sx, sy) {
-    if (mode === 'place' && material) {
-      // one emoji per placement: placing ends ➕ and selects the new emoji,
-      // ready to move, resize, rotate or open its menu (selection is not a
-      // history step; the placement is one)
+    if (mode === 'place' && placing.emoji) {
+      // placing goes on: each tap adds one more (one undo step each), on
+      // empty space or over other emoji alike; nothing is selected
       const point = screenToWorld(sx, sy);
-      const object = placeEmoji(material, point.x, point.y);
-      setMode('idle');
-      setSelection([object.id]);
+      if (hiddenByMask(point)) return;
+      const object = placeEmoji(placing.emoji, point.x, point.y);
+      placing.lastId = object.id;
     }
   }
 
@@ -3566,12 +6128,58 @@
 
   // ⌘/ctrl + c copies the selection, + v pastes it, + d duplicates it.
   // typing in a field keeps the browser's own copy and paste.
+  // a field where text is typed keeps the system's own shortcuts (undo and
+  // redo of the typing included); sliders and buttons do not count
+  const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
+  function isTextField(target) {
+    if (!target || !target.closest) return false;
+    if (target.closest('textarea, [contenteditable=""], [contenteditable="true"]')) return true;
+    return target.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes((target.type || 'text').toLowerCase());
+  }
+
+  // the letter pressed, on any keyboard layout (event.code is the key's
+  // place, for layouts whose z is not a latin z)
+  function shortcutKey(event) {
+    const key = (event.key || '').toLowerCase();
+    if (/^[a-z]$/.test(key)) return key;
+    const match = /^Key([A-Z])$/.exec(event.code || '');
+    return match ? match[1].toLowerCase() : key;
+  }
+
+  /* undo and redo from the keyboard (0.0.6)
+     macos: ⌘Z undo, ⇧⌘Z redo. windows and linux: ctrl+z undo, ctrl+shift+z
+     and ctrl+y redo. the same history steps as ↶ and ↷, with the same
+     rules: undo while a drawing, repeat or reflection is being adjusted
+     cancels it (nothing it would have added is kept, and nothing earlier is
+     undone); redo cancels it too, then redoes. a stroke being drawn is
+     dropped instead. nothing happens while the timeline is open (it is for
+     looking back; its own controls handle it), while something is being
+     dragged, or with the welcome screen up. */
+  function onHistoryShortcut(event, key) {
+    const redoKey = key === 'y' ? event.ctrlKey && !event.metaKey && !event.shiftKey : event.shiftKey;
+    if (key === 'y' && !redoKey) return false; // ⌘Y and others are the system's
+    if (isTextField(event.target)) return false;
+    event.preventDefault();
+    if (stroke) {
+      discardStroke(); // the stroke being drawn is dropped; it never existed
+      return true;
+    }
+    if (timeline.open || layers.drag || transform || gesture) return true;
+    closeFavoritePop();
+    if (redoKey) {
+      cancelPreview();
+      redo();
+    } else undo();
+    return true;
+  }
+
   function onShortcut(event) {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
-    const key = event.key.toLowerCase();
+    const key = shortcutKey(event);
+    if (key === 'z' || key === 'y') return onHistoryShortcut(event, key);
     if (key !== 'c' && key !== 'v' && key !== 'd') return false;
     const target = event.target;
-    if (target && target.closest && target.closest('input, textarea, [contenteditable="true"]')) return false;
+    if (isTextField(target)) return false;
     if (timeline.open || layers.drag || transform) return false;
     if (key === 'd') {
       event.preventDefault(); // not the browser's bookmark shortcut
@@ -3590,11 +6198,16 @@
   }
 
   function onKeyDown(event) {
+    if (welcome.open) return; // only its own button (enter or space) works
     if (onShortcut(event)) return;
     if (onDeleteKey(event)) return;
     if (event.key !== 'Escape') return;
     if (layers.drag) {
       cancelLayerDrag();
+      return;
+    }
+    if (anim.open) {
+      closeAnimate();
       return;
     }
     if (timeline.open) {
@@ -3603,20 +6216,27 @@
       return;
     }
     if (closeFavoritePop()) return;
-    if (closePanel()) return;
-    if (closeObjectMenu()) return;
-    // then the tour (escape skips it) or the invitation
-    if (tour.step) {
-      endTutorial('skipped');
+    if (event.target === dom.pickerSearch && dom.pickerSearch.value) {
+      // escape in a search clears it, back to where you were browsing
+      dom.pickerSearch.value = '';
+      renderLibrary();
       return;
     }
-    if (closeTutorialInvite()) {
-      writeTutorialState('skipped');
+    if (layerSwipe.openRow) {
+      closeLayerSwipe();
+      return;
+    }
+    if (closePanel()) return;
+    if (cancelPreview()) return;
+    if (closeObjectMenu()) return;
+    // then the intro (escape skips it)
+    if (tour.step) {
+      endTutorial(tour.step === 4 ? 'done' : 'skipped');
       return;
     }
     if (closeLayersPanel()) return;
-    if (mode !== 'idle') {
-      setMode('idle');
+    if (placing.emoji) {
+      finishPlacing(); // like done
       return;
     }
     if (selection.ids.size) {
@@ -3627,9 +6247,14 @@
   }
 
   function installGlobalGuards() {
-    // stop ios safari from zooming the page itself
+    // moji's own surfaces (the canvas and the controls floating over it)
+    // handle pinches themselves, so ios safari must not zoom the page there.
+    // panels (help, projects, picker…) keep the browser's own zoom.
+    const ownSurface = (target) => !!(target && target.closest && target.closest('.stage, .controls'));
     ['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
-      document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+      document.addEventListener(type, (event) => {
+        if (ownSurface(event.target)) event.preventDefault();
+      }, { passive: false });
     });
     dom.stage.addEventListener('contextmenu', (event) => event.preventDefault());
     // long presses and drags never select text anywhere (fields excepted)
@@ -3638,10 +6263,23 @@
       const field = target && target.closest && target.closest('input, textarea');
       if (!field) event.preventDefault();
     });
-    // a ctrl+wheel (trackpad pinch) over the interface must never zoom the page
+    // a ctrl+wheel (trackpad pinch) over the controls must not zoom the page
+    // (the canvas zooms itself); elsewhere the browser's zoom still works
     window.addEventListener('wheel', (event) => {
-      if (event.ctrlKey) event.preventDefault();
+      if (event.ctrlKey && ownSurface(event.target)) event.preventDefault();
     }, { passive: false });
+    // an interrupted gesture ends safely: leaving the window or app, hiding
+    // the page, or turning the device ends every press, drag, pinch and
+    // scrub as if the browser had cancelled it (a move, resize or rotate in
+    // progress is kept as one undo step; nothing counts as a tap)
+    window.addEventListener('blur', cancelActiveGestures);
+    window.addEventListener('orientationchange', cancelActiveGestures);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') cancelActiveGestures();
+    });
+    dom.stage.addEventListener('lostpointercapture', (event) => {
+      if (pointers.has(event.pointerId)) cancelStagePointer(event.pointerId);
+    });
   }
 
 
@@ -3864,7 +6502,8 @@
     // the bundled font may arrive after the first frame
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(requestRender);
     if (libraryMode === 'idb') scheduleThumbnail();
-    considerTutorialInvite();
+    settleWelcome();
+    setupOffline();
   }
 
   // moves the localstorage project (if any) into the library as untitled 1
@@ -3955,8 +6594,10 @@
     if (layers.drag) cancelLayerDrag();
     if (transform) endTransform();
     if (timeline.open) closeTimeline({ restore: false });
+    forgetBranchThumbs();
     closeObjectMenu();
-    if (mode !== 'idle') setMode('idle');
+    cancelPreview();
+    finishPlacing({ select: false });
     pendingPlacement = null;
     backgroundPreview = null;
     lastTap = null;
@@ -4457,7 +7098,7 @@
     const backup = {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
-      app: 'moji 0.0.5',
+      app: 'moji 0.0.6',
       exportedAt: new Date().toISOString(),
       name,
       project: JSON.parse(H.serialize(project, doc)),
@@ -4539,25 +7180,22 @@
   }
 
 
-  /* 17. timeline
+  /* 17. timeline (0.0.6)
      ------------------------------------------------------------------------
-     ⏳ opens the history of the active branch. dragging the playhead
-     rebuilds the artwork at that moment (instantly, no animation); ▶️ plays
-     the process back, animating each event between its before and after
-     states at a steady rhythm. previews never touch the live artwork: the
-     stage simply draws the preview instead, and closing returns to the
-     latest state with the previous mode and selection.
-
-     🌱 start from here makes a new branch at the previewed moment (up to
-     five branches per project). 🌿 lists branches to switch, rename or
-     delete them.
+     ⏳ timeline (a small pill) opens a sheet with the active branch's
+     moments: what the moment shown did, a line of moments to scrub, a round
+     play button between previous and next, the moment count and speed, then
+     🌿 branches and 🎞️ animate. exploring never edits: the stage simply
+     draws the moment shown instead of the live artwork, nothing is
+     recorded, and closing returns to the latest moment with the previous
+     mode and selection.
      ======================================================================== */
 
   const timeline = {
     open: false,
     events: [],
     total: 0,
-    index: 0,          // whole events applied in the preview
+    index: 0,          // whole moments applied in the view
     position: 0,       // index plus playback progress, for the playhead
     scene: null,       // { canvas, objects } being shown, or null for the live artwork
     playing: false,
@@ -4571,8 +7209,6 @@
     renamingId: null,
     message: '',
     messageTimer: null,
-    anim: null,        // 🎞️ range mode: { start, end, speedIndex, loop, job, result, size }
-    holdTimer: null,
     emojiNames: new Map(), // object id → its emoji, for descriptions
     descriptions: new Map(),
   };
@@ -4585,17 +7221,24 @@
     return H.getBranch(project, project.activeId);
   }
 
+  function plural(n, word) {
+    return `${n} ${word}${n === 1 ? '' : 's'}`;
+  }
+
   function openTimeline() {
     if (timeline.open) return;
     closePanel();
     closeObjectMenu();
+    // placing pauses while the timeline is open (the canvas is not edited
+    // there) and continues when it closes; an unfinished drawing, repeat or
+    // reflection is cancelled, never kept
+    cancelPreview();
     timeline.saved = {
-      mode,
-      material,
+      placing: placing.emoji ? { ...placing, active: mode !== 'idle' } : null,
       ids: [...selection.ids],
       editing: selection.editing,
     };
-    if (mode !== 'idle') setMode('idle');
+    finishPlacing({ select: false });
     selection.ids = new Set();
     selection.editing = false;
     selection.frame = null;
@@ -4610,18 +7253,41 @@
     dom.toolsBar.inert = true;
     dom.canvasLabel.inert = true;
     dom.timeline.dataset.open = 'true';
-    dom.timelineToggle.setAttribute('aria-expanded', 'true');
-    dom.timelinePanel.inert = false;
+    dom.timelinePill.setAttribute('aria-expanded', 'true');
+    showAnimated(dom.timeline);
     renderTimelineUi();
     requestAnimationFrame(drawTimelineTicks);
+    frameForTimeline();
     requestRender();
+  }
+
+  // the open sheet covers the lower part of the screen; while exploring,
+  // the whole artwork is framed above it, and the view comes back when the
+  // timeline closes (only the view moves; the artwork is untouched)
+  function frameForTimeline() {
+    timeline.savedView = { scale: view.scale, tx: view.tx, ty: view.ty };
+    const canvas = scene().canvas;
+    const bar = dom.timelineBar.getBoundingClientRect();
+    const sheet = { left: bar.right - dom.timeline.offsetWidth, top: bar.bottom - dom.timeline.offsetHeight };
+    const docked = dom.timeline.offsetWidth < viewportWidth * 0.6 && getComputedStyle(dom.timeline).marginLeft === '0px';
+    // above the sheet, or (on short, wide screens, where it sits at the side) beside it
+    const area = docked
+      ? { left: 12, right: sheet.left - 12, top: topControlsBottom() + 8, bottom: viewportHeight - 12 }
+      : { left: 12, right: viewportWidth - 12, top: topControlsBottom() + 8, bottom: sheet.top - 10 };
+    if (area.bottom - area.top < 80 || area.right - area.left < 80) return;
+    const half = { w: (canvas.width / 2) * view.scale, h: (canvas.height / 2) * view.scale };
+    const inSight = view.ty + half.h <= area.bottom + 1 && view.ty - half.h >= area.top - 1 &&
+      view.tx + half.w <= area.right + 1 && view.tx - half.w >= area.left - 1;
+    if (inSight) return;
+    const scale = Math.min((area.right - area.left) / canvas.width, (area.bottom - area.top) / canvas.height);
+    glideViewTo({ scale, tx: (area.left + area.right) / 2, ty: (area.top + area.bottom) / 2 });
   }
 
   function closeTimeline(options = {}) {
     if (!timeline.open) return;
-    exitAnimMode();
+    closeAnimate({ fromTimeline: true });
     stopPlayback(false);
-    closeBranches();
+    closeBranches({ focus: false });
     timeline.open = false;
     timeline.scene = null;
     timeline.playState = null;
@@ -4630,21 +7296,29 @@
     dom.toolsBar.inert = false;
     dom.canvasLabel.inert = false;
     dom.timeline.dataset.open = 'false';
-    dom.timelineToggle.setAttribute('aria-expanded', 'false');
-    dom.timelinePanel.inert = true;
-    disarmReset();
+    dom.timelinePill.setAttribute('aria-expanded', 'false');
+    hideAnimated(dom.timeline);
     refreshClosedTimeline(false);
+    if (timeline.savedView) glideViewTo(timeline.savedView);
+    timeline.savedView = null;
 
     const saved = timeline.saved;
     timeline.saved = null;
     if (options.restore !== false && saved) {
-      if (saved.mode === 'place' && saved.material) selectMaterial(saved.material);
-      else {
+      if (saved.placing) {
+        placing.emoji = saved.placing.emoji;
+        placing.lastId = saved.placing.lastId;
+        placing.kind = saved.placing.kind;
+        placing.anywhere = Boolean(saved.placing.anywhere);
+        setMode(saved.placing.active ? placing.kind : 'idle');
+      }
+      if (!saved.placing || !saved.placing.active || (saved.placing.kind === 'place' && !saved.placing.anywhere)) {
         const existing = new Set(doc.objects.map((o) => o.id));
         const ids = saved.ids.filter((id) => existing.has(id));
         if (ids.length) setSelection(ids, { editing: saved.editing });
       }
     }
+    if (options.focus !== false && dom.timeline.contains(document.activeElement)) dom.timelinePill.focus({ preventScroll: true });
     updateHistoryButtons();
     requestRender();
   }
@@ -4693,7 +7367,8 @@
     return `${unique.length} emojis`;
   }
 
-  const MOVE_WORDS = { move: 'moved', resize: 'resized', rotate: 'rotated' };
+  const MOVE_WORDS = { move: 'moved', resize: 'resized', rotate: 'rotated', 'line up': 'lined up', 'space evenly': 'spaced out' };
+  const ADD_WORDS = { duplicate: 'duplicated', paste: 'pasted', draw: 'drew', repeat: 'repeated', reflect: 'reflected' };
   const STACK_WORDS = { front: 'brought to front', forward: 'brought forward', backward: 'sent backward', back: 'sent to back' };
   const FLAG_WORDS = { hide: 'hid', show: 'showed', lock: 'locked', unlock: 'unlocked' };
   const ARRANGE_WORDS = { 'into group': 'moved into a group', 'out of group': 'moved out of a group', 'between groups': 'moved between groups' };
@@ -4704,8 +7379,13 @@
       case 'add-object':
         return `added ${op.object.emoji}`;
       case 'add-objects': {
-        const verb = op.label === 'duplicate' ? 'duplicated' : op.label === 'paste' ? 'pasted' : 'added';
-        const who = op.objects.length === 1 ? op.objects[0].emoji : `${op.objects.length} emojis`;
+        const verb = ADD_WORDS[op.label] || 'added';
+        const kinds = [...new Set(op.objects.map((o) => o.emoji))];
+        let who = op.objects.length === 1 ? op.objects[0].emoji : `${op.objects.length} emojis`;
+        // a drawing, repeat or reflection names its emoji: "drew 12 🌸"
+        if (ADD_WORDS[op.label] && op.label !== 'paste' && op.objects.length > 1 && kinds.length <= 3) who = `${op.objects.length} ${kinds.join('')}`;
+        if (op.label === 'repeat') return `repeated ${kinds.length <= 3 ? kinds.join('') : 'emojis'} · ${plural(op.objects.length, 'copy').replace('copys', 'copies')}`;
+        if (op.label === 'reflect') return `reflected ${kinds.length <= 3 ? kinds.join('') : `${op.objects.length} emojis`}`;
         return `${verb} ${who}`;
       }
       case 'delete-object':
@@ -4745,7 +7425,7 @@
   // or redid, read from the undo stacks just before them
   function describeMoment(k) {
     const event = timeline.events[k - 1];
-    if (!event) return 'start';
+    if (!event) return 'the very beginning';
     if (timeline.descriptions.has(k)) return timeline.descriptions.get(k);
     let text;
     if (event.type === 'op') text = describeOp(event.op);
@@ -4753,36 +7433,37 @@
       const before = H.stateAt(project, project.activeId, k - 1);
       const stack = event.type === 'undo' ? before.undo : before.redo;
       const op = stack[stack.length - 1];
-      text = op ? `${event.type}: ${describeOp(op)}` : event.type;
+      text = op ? `${event.type} · ${describeOp(op)}` : event.type;
     }
     timeline.descriptions.set(k, text);
     return text;
   }
 
+  // where you are, in words: "7 of 10 moments"
+  function momentCount(k, total) {
+    if (!total) return 'no moments yet';
+    return `${k} of ${plural(total, 'moment')}`;
+  }
+
   function renderTimelineUi() {
-    if (timeline.anim) {
-      renderAnimUi();
-      drawTimelineTicks();
-      const fraction = timeline.total ? timeline.position / timeline.total : 1;
-      dom.timelineKnob.style.left = (fraction * 100) + '%';
-      return;
-    }
     const branch = activeBranch();
     const total = timeline.total;
-    const atEnd = timeline.index >= total;
-    let status;
-    if (total === 0) status = `${branch.name} · nothing to show yet`;
-    else if (atEnd && !timeline.playing) status = timeline.open ? `${branch.name} · now · ${describeMoment(total)}` : `${branch.name} · now`;
-    else if (timeline.position <= 0) status = `${branch.name} · start`;
-    else {
-      const step = Math.min(total, Math.max(1, Math.ceil(timeline.position)));
-      status = `${branch.name} · ${step} of ${total} · ${describeMoment(step)}`;
-    }
-    dom.timelineStatus.textContent = timeline.message || status;
-    // messages may take two lines; the usual status stays on one
-    dom.timelineStatus.dataset.message = String(Boolean(timeline.message));
-    // a long branch name or step label wraps instead of being cut off
-    dom.timelineStatus.dataset.long = String(dom.timelineStatus.textContent.length > 34);
+    const step = timeline.playing
+      ? Math.min(total, Math.max(0, Math.ceil(timeline.position)))
+      : timeline.index;
+    let moment;
+    if (!total) moment = 'nothing here yet. your moments appear as you create.';
+    else if (step <= 0) moment = 'the very beginning';
+    else moment = describeMoment(step);
+    if (step >= total && total && !timeline.playing) moment = `now · ${moment}`;
+    dom.timelineMoment.textContent = timeline.message || moment;
+    dom.timelineMoment.dataset.message = String(Boolean(timeline.message));
+    dom.timelineBranch.textContent = project.branches.length > 1 ? `🌿 ${branch.name}` : '';
+    // "of 51 moments": the last word steps aside on the narrowest phones
+    const count = momentCount(step, total);
+    const unit = / moments?$/.exec(count);
+    dom.timelineCount.textContent = unit ? count.slice(0, unit.index) : count;
+    if (unit) dom.timelineCount.append(Object.assign(document.createElement('span'), { className: 'timeline__count-unit', textContent: unit[0] }));
 
     if (timeline.open && timeline.drawnIndex !== timeline.index) {
       timeline.drawnIndex = timeline.index;
@@ -4793,29 +7474,23 @@
     dom.timelineKnob.style.left = (fraction * 100) + '%';
     dom.timelineScrubber.setAttribute('aria-valuemax', String(total));
     dom.timelineScrubber.setAttribute('aria-valuenow', String(timeline.index));
-    dom.timelineScrubber.setAttribute('aria-valuetext', status);
+    dom.timelineScrubber.setAttribute('aria-valuetext', `${momentCount(step, total)}: ${moment}`);
     dom.timelineScrubber.setAttribute('aria-disabled', String(total === 0));
 
-    dom.playButton.querySelector('.emoji-icon').textContent = timeline.playing ? '⏸️' : '▶️';
-    dom.playButton.dataset.name = timeline.playing ? 'pause' : 'play';
+    dom.playButton.dataset.playing = String(timeline.playing);
     dom.playButton.setAttribute('aria-label', timeline.playing ? 'pause' : 'play');
-    dom.playButton.setAttribute('aria-disabled', String(total === 0));
-    dom.speedButton.textContent = PLAYBACK_SPEEDS[timeline.speedIndex] + '×';
-
-    // 🌱 only while looking at an earlier moment
-    dom.branchHereButton.hidden = atEnd || timeline.playing;
-    dom.branchHereButton.setAttribute('aria-disabled', String(!H.canCreateBranch(project)));
+    dom.playButton.disabled = total === 0;
+    dom.prevButton.disabled = total === 0 || (timeline.index <= 0 && !timeline.playing);
+    dom.nextButton.disabled = total === 0 || timeline.index >= total;
+    dom.speedButtons.forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.speed) === timeline.speedIndex)));
   }
 
-  // moments: a small rounded dot for every event, like beads on a string.
-  // the moments up to the one being shown are inked, later ones are faint,
-  // undo and redo are amber, and the shown moment is a little larger. green
-  // dots mark where this branch left its ancestors. in 🎞️ mode, moments
-  // outside the chosen range are subdued. long histories pack the dots
-  // closer and smaller; past about one per 3px a dot stands for a few
-  // neighbors (drawing only: every moment can still be reached).
-  function drawTimelineTicks() {
-    const canvas = dom.timelineTicks;
+  // a line of soft dots, one for each moment (or a few, close together, in
+  // long histories). moments up to the one shown are blue, later ones are
+  // faint, undo and redo are amber, and green rings mark where this branch
+  // grew from another. a range (the animation's moments) shows the dots
+  // inside it brighter.
+  function drawMoments(canvas, options) {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!width || !height) return;
@@ -4829,45 +7504,49 @@
     const ctx = canvas.getContext('2d');
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const total = timeline.total;
+    const { total, events, shown, range } = options;
     if (!total) return;
     const y = height / 2;
-    const spacing = width / total;
-    const bins = Math.max(1, Math.min(total, Math.floor(width / 3)));
-    const radius = Math.max(1.25, Math.min(3, spacing * 0.32));
-    const shown = timeline.open ? timeline.index : total;
-    const anim = timeline.anim;
+    const bins = Math.max(1, Math.min(total, Math.floor(width / 4)));
+    const radius = Math.max(1.5, Math.min(3, (width / total) * 0.3));
     for (let b = 0; b < bins; b += 1) {
       const first = Math.floor((b * total) / bins);
       const last = Math.floor(((b + 1) * total) / bins); // moments first+1 … last
       let undoRedo = false;
-      for (let i = first; i < last; i += 1) {
-        if (timeline.events[i].type !== 'op') undoRedo = true;
-      }
-      const x = (last / total) * width;
-      const isShown = timeline.open && shown > first && shown <= last && shown > 0;
-      let alpha = last <= shown ? 0.55 : 0.2;
-      if (anim) alpha = last > anim.start && last <= anim.end ? 0.6 : 0.14;
-      const r = isShown && !anim ? radius + 1.5 : radius;
+      for (let i = first; i < last; i += 1) if (events[i].type !== 'op') undoRedo = true;
+      const x = Math.min(width - radius, (last / total) * width);
+      let lit = shown !== undefined && last <= shown;
+      if (range) lit = last > range.start && last <= range.end;
       ctx.beginPath();
-      ctx.arc(Math.min(x, width - r), y, r, 0, Math.PI * 2);
-      ctx.fillStyle = undoRedo ? `rgba(245, 160, 0, ${Math.min(1, alpha + 0.25)})` : `rgba(29, 29, 31, ${alpha})`;
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      if (undoRedo) ctx.fillStyle = lit ? 'rgba(245, 175, 60, 0.9)' : 'rgba(245, 175, 60, 0.35)';
+      else ctx.fillStyle = lit ? 'rgba(181, 229, 250, 0.95)' : 'rgba(223, 231, 244, 0.26)';
       ctx.fill();
     }
-    H.branchPoints(project, project.activeId).forEach((point) => {
+    (options.branchPoints || []).forEach((point) => {
       const x = (point / total) * width;
       ctx.beginPath();
-      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = anim ? 'rgba(52, 199, 89, 0.5)' : '#34C759';
-      ctx.fill();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.strokeStyle = '#34C759';
+      ctx.lineWidth = 2;
+      ctx.stroke();
     });
   }
 
-  // scrubbing: pointer on the rail moves the playhead; state appears at once
-  // the closed strip works the same way: touching it opens the timeline at
-  // that moment. after the first touch the playhead follows the finger's
-  // movement (not its absolute position), so it never jumps while the
-  // strip widens into the open timeline.
+  function drawTimelineTicks() {
+    if (!timeline.open) return;
+    drawMoments(dom.timelineTicks, {
+      total: timeline.total,
+      events: timeline.events,
+      shown: timeline.index,
+      branchPoints: H.branchPoints(project, project.activeId),
+    });
+  }
+
+  // scrubbing: the first touch jumps to that spot; after that the playhead
+  // follows the finger's movement, so the moment shown never jumps
+  let scrubStop = null; // ends a scrub in progress (interrupted gestures)
+
   function setupScrubber() {
     const clamp = (f) => Math.min(1, Math.max(0, f));
     let drag = null;
@@ -4877,77 +7556,84 @@
       try { dom.timelineScrubber.setPointerCapture(event.pointerId); } catch (e) { /* synthetic */ }
       const rect = dom.timelineScrubber.getBoundingClientRect();
       const fraction = clamp((event.clientX - rect.left) / rect.width);
-      if (timeline.anim) {
-        // near a handle (within a fingertip), that handle follows the finger
-        // (relative movement); inside the range away from the handles, the
-        // playhead moves within the range; outside it, the nearer handle
-        const anim = timeline.anim;
-        const at = fraction * timeline.total;
-        const px = (k) => (k / timeline.total) * rect.width;
-        const x = event.clientX - rect.left;
-        const toStart = Math.abs(x - px(anim.start));
-        const toEnd = Math.abs(x - px(anim.end));
-        const nearHandle = Math.min(toStart, toEnd) <= 22;
-        if (!nearHandle && at > anim.start && at < anim.end) {
-          drag = { id: event.pointerId, x: event.clientX, fraction, playhead: true };
-          scrubAnimPlayhead(Math.round(at));
-          return;
-        }
-        const handle = toStart < toEnd || (toStart === toEnd && x < px(anim.start)) ? 'start' : 'end';
-        drag = { id: event.pointerId, x: event.clientX, fraction: anim[handle] / timeline.total, handle };
-        anim.active = handle;
-        return;
-      }
       drag = { id: event.pointerId, x: event.clientX, fraction };
-      if (!timeline.open) openTimeline();
       scrubTo(Math.round(fraction * timeline.total));
     });
     dom.timelineScrubber.addEventListener('pointermove', (event) => {
       if (!drag || event.pointerId !== drag.id) return;
       const width = dom.timelineScrubber.getBoundingClientRect().width || 1;
-      const fraction = clamp(drag.fraction + (event.clientX - drag.x) / width);
-      const k = Math.round(fraction * timeline.total);
-      if (drag.handle && timeline.anim) {
-        if (k !== timeline.anim[drag.handle]) setAnimHandle(drag.handle, k);
-        return;
-      }
-      if (drag.playhead && timeline.anim) {
-        scrubAnimPlayhead(k);
-        return;
-      }
+      const k = Math.round(clamp(drag.fraction + (event.clientX - drag.x) / width) * timeline.total);
       if (k !== timeline.index) scrubTo(k);
     });
     const stop = () => { drag = null; };
+    scrubStop = stop;
     dom.timelineScrubber.addEventListener('pointerup', stop);
     dom.timelineScrubber.addEventListener('pointercancel', stop);
+    dom.timelineScrubber.addEventListener('lostpointercapture', stop);
     dom.timelineScrubber.addEventListener('keydown', (event) => {
-      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
-      const known = step || event.key === 'Home' || event.key === 'End';
-      if (known && timeline.anim) {
-        event.preventDefault();
-        const handle = timeline.anim.active;
-        if (handle === 'playhead') {
-          if (step) scrubAnimPlayhead(timeline.index + step);
-          else scrubAnimPlayhead(event.key === 'Home' ? timeline.anim.start : timeline.anim.end);
-        } else if (step) setAnimHandle(handle, timeline.anim[handle] + step);
-        else setAnimHandle(handle, event.key === 'Home' ? 0 : timeline.total);
-        return;
-      }
-      if (known && timeline.total && !timeline.open) openTimeline();
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[event.key];
       if (step) {
         event.preventDefault();
         scrubTo(timeline.index + step);
-      } else if (event.key === 'Home') scrubTo(0);
-      else if (event.key === 'End') scrubTo(timeline.total);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        scrubTo(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        scrubTo(timeline.total);
+      } else if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        togglePlayback();
+      }
     });
   }
 
-  // playback: one event after another at a steady rhythm. each step
-  // interpolates only what that event changed (appear, disappear, move,
-  // resize, rotate, canvas size); everything else stays still.
+  // previous and next: one moment each; held down, they keep going
+  function setupMomentSteps() {
+    [dom.prevButton, dom.nextButton].forEach((button) => {
+      const direction = button === dom.prevButton ? -1 : 1;
+      let timer = null;
+      let repeated = false;
+      const stop = () => { clearTimeout(timer); timer = null; };
+      button.addEventListener('pointerdown', (event) => {
+        if (button.disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        repeated = false;
+        stop();
+        const tick = (delay) => {
+          timer = setTimeout(() => {
+            if (button.disabled) return stop();
+            repeated = true;
+            scrubTo(timeline.index + direction);
+            tick(70);
+          }, delay);
+        };
+        tick(420);
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => button.addEventListener(type, stop));
+      button.addEventListener('click', (event) => {
+        if (repeated) {
+          repeated = false;
+          event.preventDefault();
+          return;
+        }
+        scrubTo(timeline.index + direction);
+      });
+    });
+  }
+
+  // playback: one moment after another at a steady rhythm. each step
+  // interpolates only what that moment changed (appear, disappear, move,
+  // resize, rotate, canvas size); everything else stays still. pressing
+  // play is asking to watch the artwork move, so playback animates even
+  // with reduced motion (the interface itself still stays calm).
+  function togglePlayback() {
+    if (!timeline.total) return;
+    if (timeline.playing) stopPlayback();
+    else startPlayback();
+  }
+
   function startPlayback() {
     if (!timeline.total) return;
-    closeBranches();
     if (timeline.index >= timeline.total) showStateAt(0);
     timeline.playing = true;
     timeline.playState = H.stateAt(project, project.activeId, timeline.index);
@@ -4957,10 +7643,6 @@
 
   function playNextStep() {
     if (!timeline.playing) return;
-    if (timeline.anim && timeline.index >= timeline.anim.end) {
-      animReachedEnd();
-      return;
-    }
     if (timeline.index >= timeline.total) {
       stopPlayback(false);
       showStateAt(timeline.total);
@@ -4971,8 +7653,8 @@
     H.step(state, timeline.events[timeline.index]);
     const after = { canvas: state.canvas, objects: state.objects };
     const transition = H.makeTransition(before, after);
-    const speed = timeline.anim ? animSpeed() : PLAYBACK_SPEEDS[timeline.speedIndex];
-    const duration = (transition.visible ? PLAYBACK_STEP_MS : PLAYBACK_STEP_MS * 0.4) / speed;
+    const speed = PLAYBACK_SPEEDS[timeline.speedIndex];
+    const duration = stepDuration(transition) / speed;
     const from = timeline.index;
     const startTime = performance.now();
     timeline.pending = { index: from + 1, after };
@@ -4980,10 +7662,7 @@
     const frame = (now) => {
       if (!timeline.playing) return;
       const t = Math.min(1, (now - startTime) / duration);
-      // motion takes most of the step, then a short rest; reduced motion
-      // shows each result at once
-      const motion = reducedMotion.matches ? 1 : easeInOut(Math.min(1, t / 0.75));
-      timeline.scene = H.sceneAt(transition, motion);
+      timeline.scene = H.sceneAt(transition, stepMotion(t));
       timeline.position = from + t;
       renderTimelineUi();
       requestRender();
@@ -4999,16 +7678,27 @@
     timeline.frame = requestAnimationFrame(frame);
   }
 
+  // one step's rhythm, shared by the timeline, the animation preview and
+  // every export: a visible change takes a full beat, an invisible one
+  // (a lock, a name) a short one; motion takes the first three quarters,
+  // then a short rest
+  function stepDuration(transition) {
+    return transition.visible ? PLAYBACK_STEP_MS : PLAYBACK_STEP_MS * 0.4;
+  }
+
+  function stepMotion(t) {
+    return easeInOut(Math.min(1, t / 0.75));
+  }
+
   function easeInOut(t) {
     return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
   }
 
-  // pausing finishes the step in progress so the preview shows a real state
+  // pausing finishes the step in progress so the view shows a real moment
   function stopPlayback(render = true) {
     if (!timeline.playing) return;
     timeline.playing = false;
     cancelAnimationFrame(timeline.frame);
-    clearTimeout(timeline.holdTimer);
     if (timeline.pending) {
       timeline.index = timeline.pending.index;
       timeline.scene = timeline.pending.after;
@@ -5022,7 +7712,7 @@
     }
   }
 
-  // while closed, the strip follows the work: a new tick for every change
+  // while closed, the data follows the work; ⏳ gives a small nod per change
   function refreshClosedTimeline(bump) {
     if (timeline.open || !dom.timeline) return;
     const before = timeline.total;
@@ -5030,56 +7720,31 @@
     timeline.index = timeline.total;
     timeline.position = timeline.total;
     renderTimelineUi();
-    drawTimelineTicks();
-    if (bump && timeline.total !== before) {
-      const knob = dom.timelineKnob;
-      knob.classList.remove('is-bumped');
-      void knob.offsetWidth; // restart the animation
-      knob.classList.add('is-bumped');
+    if (bump && timeline.total !== before && !reducedMotion.matches) {
+      const pill = dom.timelinePill;
+      pill.classList.remove('is-bumped');
+      void pill.offsetWidth; // restart the animation
+      pill.classList.add('is-bumped');
     }
   }
 
-  // reset: starts the whole project over (default canvas, no emoji, no
-  // steps, one branch). asks once more before it happens; cannot be undone.
-  function resetTimeline() {
-    if (!timeline.resetArmed) {
-      timeline.resetArmed = true;
-      dom.resetButton.dataset.confirm = 'true';
-      dom.resetButton.textContent = 'sure?';
-      showTimelineMessage('tap sure? to erase every emoji, step and branch');
-      clearTimeout(timeline.resetTimer);
-      timeline.resetTimer = setTimeout(disarmReset, 4200);
-      return;
-    }
-    disarmReset();
+  // erase emoji, timeline and branches (in the canvas panel): starts this
+  // project over with the default canvas, no emoji, no moments and one
+  // branch. the project itself, its name and its place in projects stay.
+  // it asks first (see the canvas panel) and cannot be undone.
+  function eraseEverything() {
+    resetEditingState();
     stopPlayback(false);
-    closeBranches();
-    // a fresh project: default canvas, no emoji, no history, one branch
+    closeBranches({ focus: false });
     project = H.createProject({ canvas: { ...DEFAULT_CANVAS }, objects: [] });
+    forgetBranchThumbs();
     setLiveState(H.latestState(project, project.activeId));
     nextOrder = 1;
-    backgroundPreview = null;
-    if (timeline.saved) {
-      timeline.saved.ids = [];
-      timeline.saved.editing = false;
-    }
     refreshTimelineData();
-    showStateAt(timeline.total);
-    drawTimelineTicks();
-    updateHistoryButtons();
-    syncCanvasPanel();
+    onDocumentChanged();
     saveNeeded = true;
     saveNow();
     recenterView();
-    showTimelineMessage('everything reset');
-  }
-
-  function disarmReset() {
-    clearTimeout(timeline.resetTimer);
-    timeline.resetArmed = false;
-    if (!dom.resetButton) return;
-    delete dom.resetButton.dataset.confirm;
-    dom.resetButton.textContent = 'reset';
   }
 
   function showTimelineMessage(text) {
@@ -5092,14 +7757,210 @@
     }, 4200);
   }
 
-  // 🌱: a new branch from the previewed moment becomes the active branch
-  function startFromHere() {
-    if (timeline.index >= timeline.total) return;
-    if (!H.canCreateBranch(project)) {
-      showTimelineMessage(`${H.MAX_BRANCHES} branches is the limit. delete one in 🌿 first`);
+  function onTimelineClick(event) {
+    const button = event.target.closest('[data-timeline], [data-speed]');
+    if (!button) return;
+    if (button.dataset.speed !== undefined) {
+      timeline.speedIndex = Number(button.dataset.speed);
+      renderTimelineUi();
       return;
     }
-    const branch = H.createBranch(project, project.activeId, timeline.index);
+    const action = button.dataset.timeline;
+    if (action === 'play') togglePlayback();
+    else if (action === 'branches') openBranches();
+    else if (action === 'animate') openAnimate('timeline');
+  }
+
+
+  /* 17a. 🌿 branch your ideas (0.0.6)
+     ------------------------------------------------------------------------
+     branches are other directions for the same artwork. 🌱 grow a new
+     branch starts one from the moment being explored in the timeline (not
+     the latest one), keeping the branch it came from and everything after
+     that moment. each branch shows a thumbnail of its latest artwork; up
+     to five per project (the history model's limit).
+
+     thumbnails are drawn with the export renderer (the artwork only: its
+     background, no selection, no previews) into small canvases kept in
+     memory, one per branch, and redrawn only when that branch has a new
+     moment (its moment count and latest moment are part of the key).
+     ======================================================================== */
+
+  const BRANCH_THUMB_SIDE = 160;   // px, the longer side of a cached thumbnail
+  const branchThumbs = new Map();  // branch id → { key, canvas, transparent }
+
+  function forgetBranchThumbs() {
+    branchThumbs.clear();
+  }
+
+  function branchThumb(id) {
+    // the project, how many moments the branch has and the id of its
+    // latest one: history only grows (undo and redo add moments too), so
+    // any change gives a new key, and the id guards against any replacement
+    const moments = H.chronology(project, id);
+    const last = moments[moments.length - 1];
+    const key = `${currentProject ? currentProject.id : ''}|${moments.length}|${last ? last.id || '' : ''}`;
+    const cached = branchThumbs.get(id);
+    if (cached && cached.key === key) return cached;
+    const state = H.latestState(project, id);
+    const entry = { key, ...renderThumb(state) };
+    branchThumbs.set(id, entry);
+    return entry;
+  }
+
+  function renderThumb(state) {
+    const scale = BRANCH_THUMB_SIDE / Math.max(state.canvas.width, state.canvas.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(state.canvas.width * scale));
+    canvas.height = Math.max(1, Math.round(state.canvas.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (ctx) renderArtwork(ctx, state, scale);
+    return { canvas, transparent: state.canvas.background === TRANSPARENT };
+  }
+
+  function paintThumb(target, thumb) {
+    target.width = thumb.canvas.width;
+    target.height = thumb.canvas.height;
+    target.dataset.transparent = String(thumb.transparent);
+    const ctx = target.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, target.width, target.height);
+    ctx.drawImage(thumb.canvas, 0, 0);
+  }
+
+  function openBranches() {
+    if (!timeline.open) return;
+    stopPlayback();
+    timeline.branchesOpen = true;
+    timeline.confirmId = null;
+    timeline.renamingId = null;
+    renderBranches();
+    dom.timeline.inert = true;
+    showAnimated(dom.branches);
+    dom.branchesGrow.focus({ preventScroll: true });
+  }
+
+  function closeBranches(options = {}) {
+    if (!timeline.branchesOpen) return;
+    timeline.branchesOpen = false;
+    timeline.confirmId = null;
+    timeline.renamingId = null;
+    dom.timeline.inert = false;
+    hideAnimated(dom.branches);
+    if (options.focus !== false) dom.timeline.querySelector('[data-timeline="branches"]').focus({ preventScroll: true });
+  }
+
+  function renderBranches() {
+    const k = timeline.index;
+    const total = timeline.total;
+    const canGrow = H.canCreateBranch(project);
+    let from;
+    if (k >= total) from = total ? `from now · ${describeMoment(total)}` : 'from the empty canvas';
+    else if (k === 0) from = 'from the very beginning';
+    else from = `from moment ${k} of ${total} · ${describeMoment(k)}`;
+    dom.branchesFrom.textContent = from;
+    paintThumb(dom.branchesGrowThumb, renderThumb(k >= total ? doc : H.stateAt(project, project.activeId, k)));
+    dom.branchesGrow.setAttribute('aria-disabled', String(!canGrow));
+    dom.branchesLimit.hidden = canGrow;
+    dom.branchesLimit.textContent = canGrow ? '' :
+      `${H.MAX_BRANCHES} branches is as many as a project can hold, and all of them are safe. to grow another, first delete one you no longer need.`;
+    dom.branchesCount.textContent = `${project.branches.length} of ${H.MAX_BRANCHES}`;
+
+    const list = dom.branchesList;
+    list.textContent = '';
+    const only = project.branches.length <= 1;
+    project.branches.forEach((branch) => {
+      const active = branch.id === project.activeId;
+      const card = document.createElement('li');
+      card.className = 'branch-card';
+      card.dataset.id = branch.id;
+      if (active) card.dataset.active = 'true';
+
+      if (timeline.confirmId === branch.id) {
+        const text = document.createElement('span');
+        text.className = 'branch-card__confirm';
+        text.textContent = `delete “${branch.name}” and its moments?`;
+        card.append(text,
+          branchButton('confirm-delete', 'delete', 'branch-card__danger', `delete ${branch.name}`),
+          branchButton('cancel-delete', 'keep', 'branch-card__plain', `keep ${branch.name}`));
+      } else if (timeline.renamingId === branch.id) {
+        const input = document.createElement('input');
+        input.className = 'branch-card__input';
+        input.value = branch.name;
+        input.maxLength = 40;
+        input.setAttribute('aria-label', 'branch name');
+        input.dataset.branchInput = branch.id;
+        card.append(input, branchButton('save-name', 'done', 'branch-card__plain', 'save name'));
+      } else {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'branch-card__open';
+        open.dataset.branchAction = 'switch';
+        const count = H.chronology(project, branch.id).length;
+        open.setAttribute('aria-label', active
+          ? `${branch.name}, currently exploring, ${plural(count, 'moment')}`
+          : `explore ${branch.name}, ${plural(count, 'moment')}`);
+        if (active) open.setAttribute('aria-current', 'true');
+        const thumb = document.createElement('canvas');
+        thumb.className = 'branch-thumb';
+        thumb.setAttribute('aria-hidden', 'true');
+        paintThumb(thumb, branchThumb(branch.id));
+        const text = document.createElement('span');
+        text.className = 'branch-card__text';
+        text.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.className = 'branch-card__name';
+        name.textContent = branch.name;
+        const meta = document.createElement('span');
+        meta.className = 'branch-card__meta';
+        meta.textContent = plural(count, 'moment');
+        text.append(name);
+        if (active) {
+          const badge = document.createElement('span');
+          badge.className = 'branch-card__badge';
+          badge.textContent = 'currently exploring';
+          text.append(badge);
+        }
+        text.append(meta);
+        open.append(thumb, text);
+        const rename = branchButton('rename', '✏️', 'branch-card__icon', `rename ${branch.name}`);
+        rename.dataset.name = 'rename';
+        const remove = branchButton('delete', '🗑️', 'branch-card__icon', `delete ${branch.name}`);
+        remove.dataset.name = active ? 'explore another branch first' : only ? 'the only branch' : 'delete';
+        if (active || only) remove.setAttribute('aria-disabled', 'true');
+        card.append(open, rename, remove);
+      }
+      list.appendChild(card);
+    });
+
+    const input = list.querySelector('[data-branch-input]');
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
+  function branchButton(action, label, className, ariaLabel) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.dataset.branchAction = action;
+    button.setAttribute('aria-label', ariaLabel);
+    button.textContent = label;
+    return button;
+  }
+
+  // 🌱: a new branch from the moment being explored becomes the one you
+  // continue with; the branch it came from keeps all of its moments
+  function growBranch() {
+    if (!H.canCreateBranch(project)) {
+      dom.branchesLimit.hidden = false;
+      return;
+    }
+    stopPlayback(false);
+    const k = Math.min(timeline.index, timeline.total);
+    const branch = H.createBranch(project, project.activeId, k);
+    if (!branch) return;
     project.activeId = branch.id;
     setLiveState(H.latestState(project, branch.id));
     selection.ids = new Set();
@@ -5107,7 +7968,7 @@
     selection.frame = null;
     closeTimeline({ restore: false });
     onDocumentChanged();
-    showCaption(branch.name, dom.timelineToggle);
+    showCaption(`growing ${branch.name}`, dom.timelinePill);
   }
 
   function switchBranch(id) {
@@ -5127,98 +7988,8 @@
     syncCanvasPanel();
     scheduleSave();
     renderBranches();
-  }
-
-  function openBranches() {
-    stopPlayback();
-    timeline.branchesOpen = true;
-    timeline.confirmId = null;
-    timeline.renamingId = null;
-    renderBranches();
-    showAnimated(dom.branches);
-  }
-
-  function closeBranches() {
-    if (!timeline.branchesOpen) return;
-    timeline.branchesOpen = false;
-    timeline.confirmId = null;
-    timeline.renamingId = null;
-    hideAnimated(dom.branches);
-  }
-
-  function renderBranches() {
-    const list = dom.branchesList;
-    list.textContent = '';
-    dom.branchesCount.textContent = `${project.branches.length} of ${H.MAX_BRANCHES}`;
-    const only = project.branches.length <= 1;
-
-    project.branches.forEach((branch) => {
-      const active = branch.id === project.activeId;
-      const row = document.createElement('li');
-      row.className = 'branch-row';
-      row.dataset.id = branch.id;
-      if (active) row.dataset.active = 'true';
-
-      if (timeline.confirmId === branch.id) {
-        row.dataset.confirm = 'true';
-        const text = document.createElement('span');
-        text.className = 'branch-row__confirm';
-        text.textContent = `delete “${branch.name}”?`;
-        row.append(text,
-          branchButton('confirm-delete', 'delete', 'branch-row__danger', 'delete branch'),
-          branchButton('cancel-delete', 'keep', 'branch-row__plain', 'keep branch'));
-      } else if (timeline.renamingId === branch.id) {
-        const input = document.createElement('input');
-        input.className = 'branch-row__input';
-        input.value = branch.name;
-        input.maxLength = 40;
-        input.setAttribute('aria-label', 'branch name');
-        input.dataset.branchInput = branch.id;
-        row.append(input, branchButton('save-name', 'done', 'branch-row__plain', 'save name'));
-      } else {
-        const name = branchButton('switch', branch.name, 'branch-row__name', active ? `${branch.name}, current branch` : `switch to ${branch.name}`);
-        const meta = document.createElement('span');
-        meta.className = 'branch-row__meta';
-        const count = H.chronology(project, branch.id).length;
-        meta.textContent = active ? 'current' : `${count} ${count === 1 ? 'step' : 'steps'}`;
-        const rename = branchButton('rename', '✏️', 'tool-button branch-row__icon', `rename ${branch.name}`);
-        rename.dataset.name = 'rename';
-        const remove = branchButton('delete', '🗑️', 'tool-button branch-row__icon', `delete ${branch.name}`);
-        remove.dataset.name = active ? 'switch branches first' : only ? 'last branch' : 'delete';
-        if (active || only) remove.setAttribute('aria-disabled', 'true');
-        row.append(name, meta, rename, remove);
-      }
-      list.appendChild(row);
-    });
-
-    const input = list.querySelector('[data-branch-input]');
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  }
-
-  function branchButton(action, label, className, ariaLabel) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = className;
-    button.dataset.branchAction = action;
-    button.setAttribute('aria-label', ariaLabel);
-    if (className.includes('tool-button')) {
-      const icon = document.createElement('span');
-      icon.className = 'emoji-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = label;
-      button.appendChild(icon);
-    } else if (className.includes('branch-row__name')) {
-      const text = document.createElement('span');
-      text.className = 'branch-row__label';
-      text.textContent = label;
-      button.appendChild(text);
-    } else {
-      button.textContent = label;
-    }
-    return button;
+    const current = dom.branchesList.querySelector('[data-active] .branch-card__open');
+    if (current) current.focus({ preventScroll: true });
   }
 
   function saveBranchName(id) {
@@ -5233,8 +8004,20 @@
   function onBranchesClick(event) {
     const button = event.target.closest('[data-branch-action]');
     if (!button) return;
-    const id = button.closest('[data-id]').dataset.id;
     const action = button.dataset.branchAction;
+    if (action === 'close') {
+      closeBranches();
+      return;
+    }
+    if (action === 'grow') {
+      if (button.getAttribute('aria-disabled') === 'true') {
+        dom.branchesLimit.hidden = false;
+        return;
+      }
+      growBranch();
+      return;
+    }
+    const id = button.closest('[data-id]').dataset.id;
     if (button.dataset.name) showCaption(button.dataset.name, button);
     if (button.getAttribute('aria-disabled') === 'true') return;
 
@@ -5253,6 +8036,7 @@
       renderBranches();
     } else if (action === 'confirm-delete') {
       H.deleteBranch(project, id);
+      branchThumbs.delete(id);
       timeline.confirmId = null;
       refreshTimelineData();
       drawTimelineTicks();
@@ -5275,332 +8059,865 @@
     }
   }
 
-  function onTimelineControlClick(event) {
-    const button = event.target.closest('[data-timeline]');
-    if (!button) return;
-    const action = button.dataset.timeline;
-    if (action !== 'branch' || button.getAttribute('aria-disabled') !== 'true') {
-      showCaption(button.dataset.name, button);
-    }
-    if (action === 'play') {
-      if (button.getAttribute('aria-disabled') === 'true') return;
-      if (timeline.playing) stopPlayback();
-      else startPlayback();
-    } else if (action === 'speed') {
-      timeline.speedIndex = (timeline.speedIndex + 1) % PLAYBACK_SPEEDS.length;
-      renderTimelineUi();
-    } else if (action === 'branch') {
-      startFromHere();
-    } else if (action === 'branches') {
-      if (timeline.branchesOpen) closeBranches();
-      else openBranches();
-    } else if (action === 'reset') {
-      resetTimeline();
-    } else if (action === 'animate') {
-      enterAnimMode();
-    }
-    if (action !== 'reset') disarmReset();
-  }
 
-
-  /* 17b. 🎞️ timeline animation (gif)
+  /* 17b. 🎞️ bring your creation to life (0.0.6)
      ------------------------------------------------------------------------
-     a part of the active branch's history becomes an animated gif. 🎞️ turns
-     the open timeline's rail into a range with two handles (start and end);
-     the history itself never changes. the animation starts from the artwork
-     as it was at the start handle, plays only the steps up to the end
-     handle, and uses the same transitions as ▶️ playback (moves, resizes
-     and turns glide; groups swing around their center; adds, deletes,
-     mirrors and background changes switch at once).
+     one animation interface, opened from 🎞️ animate in the timeline or
+     🎞️ animation in 💌. it turns a stretch of the active branch's moments
+     into an animation: the artwork as it was at the first moment chosen,
+     then each later moment up to the last one, with the timeline's own
+     transitions (moves, resizes and turns glide; groups swing around their
+     center; adds, deletes, mirrors and background changes switch at once).
+     the history never changes.
 
-     ▶️ previews it, 1× / 2× / 0.5× sets its speed, loop / once chooses
-     whether the gif repeats. gif renders every frame from history with the
-     png renderer, merges identical frames, and encodes it in a worker
-     (js/gif-worker.js, with js/gif.js), all on this device. the result can
-     be shared (where the browser can share files) or downloaded.
+     the preview, the gif and the video all read the same sequence through
+     one walker (createAnimWalker): a time in, the scene at that time out.
+     the preview asks at screen refresh times, the gif every 1/15 s, the
+     video every 1/30 s; all of them use the same holds, steps and easing.
+
+     video: h.264 in mp4, made on this device with the browser's own
+     encoder (webcodecs VideoEncoder) and packed by js/mp4.js. offered only
+     where the encoder says it can make h.264. gif: js/gif.js in a worker.
      ======================================================================== */
 
   const ANIM_SPEEDS = [0.5, 1, 2];
+  const ANIM_START_HOLD = 500;     // ms (at 1×) the first moment stays
+  const ANIM_END_HOLD = 1200;      // ms (at 1×) the last moment stays (loops, video)
   const GIF_FPS = 15;
   const GIF_LONG_SIDE = 480;       // px, the default size (longer side)
   const GIF_SMALL_SIDE = 320;      // px, offered when an animation is long
-  const GIF_MAX_PIXELS = 120e6;    // total frame pixels allowed per export
-  const ANIM_START_HOLD = 500;     // ms (at 1×) the first frame stays
-  const ANIM_END_HOLD = 1200;      // ms (at 1×) before a loop starts again
+  const GIF_MAX_PIXELS = 120e6;    // total frame pixels allowed per gif
+  const VIDEO_FPS = 30;
+  const VIDEO_TIMESCALE = 90000;   // mp4 time units per second
+  const VIDEO_FULL = { long: 1920, short: 1080, label: '1080p' };
+  const VIDEO_REDUCED = { long: 1280, short: 720, label: '720p' };
+  const VIDEO_MAX_MS = 10 * 60 * 1000;
+  // baseline first: it never reorders frames, and every player knows it
+  const VIDEO_CODECS = ['avc1.420028', 'avc1.4D0028', 'avc1.640028'];
+
+  const anim = {
+    open: false,
+    from: null,          // 'timeline' or 'export'
+    start: 0,
+    end: 0,
+    active: 'end',       // the handle moved last
+    speedIndex: 1,
+    loop: true,
+    format: null,        // 'mp4' or 'gif' (null: the best available)
+    videoBg: '#000000',  // for videos of transparent artwork
+    allowReduced: false, // the 720p video offered when 1080p is not possible
+    gifSmall: false,     // the 320px gif offered when a gif would be huge
+    info: null,          // the range's facts: { key, base, changes, transparent, canvas }
+    playing: false,
+    t: 0,
+    t0: 0,
+    raf: null,
+    walker: null,
+    job: null,
+    result: null,
+    status: '',
+  };
+
+  // can this browser make an h.264 video? (checked once, in the background)
+  let videoSupport = null; // null: still checking · false: no · { codec }: yes
+
+  async function detectVideoSupport() {
+    const full = await findVideoConfig(1080, 1920);
+    const reduced = full ? null : await findVideoConfig(720, 1280);
+    // remembers whether full quality looked possible, so the format card
+    // never promises 1080p on a device that can only make 720p
+    videoSupport = full ? { ...full, full: true } : reduced ? { ...reduced, full: false } : false;
+    updateAnimationFormats();
+    if (anim.open) renderAnimate();
+  }
+
+  async function findVideoConfig(width, height) {
+    if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined' || !window.MojiMp4) return null;
+    for (const codec of VIDEO_CODECS) {
+      const config = { codec, width, height, bitrate: videoBitrate(width, height), framerate: VIDEO_FPS, avc: { format: 'avc' } };
+      try {
+        const result = await VideoEncoder.isConfigSupported(config);
+        if (result && result.supported) return config;
+      } catch (error) { /* this one is not available */ }
+    }
+    return null;
+  }
+
+  function videoBitrate(width, height) {
+    return Math.min(12e6, Math.round(width * height * VIDEO_FPS * 0.13));
+  }
+
+  // the video's size: the artwork's shape, up to 1920 on the long side and
+  // 1080 on the short one (1080 × 1920 for 9:16), even numbers for h.264
+  function videoSize(canvas, limits) {
+    const long = Math.max(canvas.width, canvas.height);
+    const short = Math.min(canvas.width, canvas.height);
+    const scale = Math.min(limits.long / long, limits.short / short);
+    const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+    return { width: even(canvas.width * scale), height: even(canvas.height * scale) };
+  }
+
+  function updateAnimationFormats() {
+    const label = dom.exportMenu && dom.exportMenu.querySelector('[data-formats]');
+    if (label) label.textContent = videoSupport ? 'MP4 · GIF' : 'GIF';
+  }
 
   function animSpeed() {
-    return ANIM_SPEEDS[timeline.anim.speedIndex];
+    return ANIM_SPEEDS[anim.speedIndex];
   }
 
-  function enterAnimMode() {
-    if (timeline.total < 1) {
-      showTimelineMessage('nothing to animate yet');
-      return;
+  function animFormat() {
+    if (anim.format === 'mp4' && !videoSupport) return 'gif';
+    return anim.format || (videoSupport ? 'mp4' : 'gif');
+  }
+
+  // a loop or a video lingers on the last moment; a gif that plays once
+  // simply stays there
+  function endHoldMs() {
+    return animFormat() === 'mp4' || anim.loop ? ANIM_END_HOLD : 0;
+  }
+
+  function animDuration() {
+    if (!anim.info) return 0;
+    return (ANIM_START_HOLD + anim.info.base + endHoldMs()) / animSpeed();
+  }
+
+  function openAnimate(from) {
+    if (anim.open) return;
+    if (from === 'export') {
+      closePanel();
+      setToolsExpanded(false);
+      openTimeline(); // pauses placing and keeps the selection, like exploring
     }
+    if (!timeline.open) return;
     stopPlayback(false);
-    closeBranches();
-    disarmReset();
-    timeline.anim = { start: 0, end: timeline.total, speedIndex: 1, loop: true, active: 'end', job: null, result: null, size: GIF_LONG_SIDE };
-    dom.timeline.dataset.anim = 'true';
-    dom.timelineAnim.hidden = false;
-    showStateAt(timeline.anim.end);
+    closeBranches({ focus: false });
+    anim.open = true;
+    anim.from = from;
+    anim.returnFocus = from === 'timeline' ? dom.timeline.querySelector('[data-timeline="animate"]') : dom.toolsAnchor;
+    anim.start = 0;
+    // from the timeline, the moment being explored is a natural last moment
+    anim.end = from === 'timeline' && timeline.index > 0 && timeline.index < timeline.total ? timeline.index : timeline.total;
+    anim.active = 'end';
+    anim.allowReduced = false;
+    anim.gifSmall = false;
+    anim.status = '';
+    anim.info = null;
+    clearAnimResult();
+    document.body.dataset.animate = 'open';
+    document.body.dataset.animateFrom = from;
+    dom.timeline.inert = true;
+    showAnimated(dom.scrim);
+    showAnimated(dom.animate);
+    analyzeRange();
+    sizePreview();
+    resetPreview();
+    renderAnimate();
+    requestAnimationFrame(() => {
+      drawRangeMoments();
+      sizePreview();
+      showPreviewMoment(anim.end);
+    });
+    dom.animate.querySelector('[data-animate="play"]').focus({ preventScroll: true });
   }
 
-  function exitAnimMode() {
-    if (!timeline.anim) return;
-    stopPlayback(false);
-    cancelGifExport();
+  function closeAnimate(options = {}) {
+    if (!anim.open) return;
+    stopPreview();
+    cancelAnimExport(true);
     clearAnimResult();
-    timeline.anim = null;
-    delete dom.timeline.dataset.anim;
-    dom.timelineAnim.hidden = true;
-    if (timeline.open) showStateAt(timeline.total);
+    anim.open = false;
+    delete document.body.dataset.animate;
+    delete document.body.dataset.animateFrom;
+    dom.timeline.inert = false;
+    hideAnimated(dom.scrim);
+    hideAnimated(dom.animate);
+    const from = anim.from;
+    anim.from = null;
+    if (options.fromTimeline) return;
+    if (from === 'export') {
+      closeTimeline({ focus: false });
+      if (anim.returnFocus && !dom.toolsBar.inert) anim.returnFocus.focus({ preventScroll: true });
+    } else if (anim.returnFocus) {
+      anim.returnFocus.focus({ preventScroll: true });
+    }
+  }
+
+  // the facts the interface needs about the chosen moments, worked out
+  // once per range: how long its steps take at 1×, whether any of them
+  // changes what you see, whether any moment is transparent, and the
+  // canvas the animation is framed in (the last moment's)
+  function analyzeRange() {
+    const total = timeline.total;
+    const key = `${project.activeId}|${total}|${anim.start}|${anim.end}`;
+    if (anim.info && anim.info.key === key) return anim.info;
+    const events = H.chronology(project, project.activeId);
+    const state = H.stateAt(project, project.activeId, anim.start);
+    let base = 0;
+    let changes = 0;
+    let transparent = state.canvas.background === TRANSPARENT;
+    let signature = looksOf(state);
+    for (let i = anim.start; i < anim.end; i += 1) {
+      const before = { canvas: state.canvas, objects: state.objects };
+      H.step(state, events[i]);
+      const after = { canvas: state.canvas, objects: state.objects };
+      base += stepDuration(H.makeTransition(before, after));
+      const next = looksOf(state);
+      if (next !== signature) changes += 1;
+      signature = next;
+      if (state.canvas.background === TRANSPARENT) transparent = true;
+    }
+    anim.info = { key, base, changes, transparent, canvas: { ...state.canvas } };
+    return anim.info;
+  }
+
+  // what a moment looks like, as text: two moments that look alike match
+  function looksOf(state) {
+    const c = state.canvas;
+    let text = `${c.width}x${c.height}:${c.background}`;
+    for (const o of state.objects) {
+      if (o.hidden) continue;
+      text += `|${o.id}:${o.emoji}:${o.x}:${o.y}:${o.size}:${o.rotation || 0}:${o.flipX ? 1 : 0}${o.flipY ? 1 : 0}`;
+    }
+    return text;
+  }
+
+  // the scene at time t (ms, at the chosen speed) of the chosen moments.
+  // times only move forward; a new walker starts again from the beginning
+  function createAnimWalker(range, speed) {
+    const events = H.chronology(project, project.activeId);
+    const state = H.stateAt(project, project.activeId, range.start);
+    const first = { canvas: state.canvas, objects: state.objects };
+    const hold = ANIM_START_HOLD / speed;
+    let i = range.start;
+    let current = null;
+    let segmentStart = hold;
+    let last = first;
+    return {
+      at(t) {
+        if (t < hold) return { scene: first, moment: range.start };
+        for (;;) {
+          if (!current) {
+            if (i >= range.end) return { scene: last, moment: range.end };
+            const before = { canvas: state.canvas, objects: state.objects };
+            H.step(state, events[i]);
+            const after = { canvas: state.canvas, objects: state.objects };
+            const transition = H.makeTransition(before, after);
+            current = { transition, after, start: segmentStart, duration: stepDuration(transition) / speed };
+          }
+          if (t < current.start + current.duration) {
+            const u = (t - current.start) / current.duration;
+            return { scene: H.sceneAt(current.transition, stepMotion(u)), moment: i + u };
+          }
+          segmentStart = current.start + current.duration;
+          last = current.after;
+          i += 1;
+          current = null;
+        }
+      },
+    };
+  }
+
+  // a scene as the chosen format shows it: a video has no transparency, so
+  // a transparent moment gets the chosen video background
+  function sceneForFormat(sceneState, format) {
+    if (format === 'mp4' && sceneState.canvas.background === TRANSPARENT) {
+      return { canvas: { ...sceneState.canvas, background: anim.videoBg }, objects: sceneState.objects };
+    }
+    return sceneState;
+  }
+
+  // draws one scene into a frame of the animation's size: framed by the
+  // range's last canvas, scaled to fit (a canvas size change inside the
+  // range keeps its proportions), the rest of the frame in its background
+  function drawAnimFrame(ctx, width, height, sceneState, format) {
+    const shown = sceneForFormat(sceneState, format);
+    const s = Math.min(width / shown.canvas.width, height / shown.canvas.height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (shown.canvas.background !== TRANSPARENT) {
+      ctx.fillStyle = shown.canvas.background;
+      ctx.fillRect(0, 0, width, height);
+    }
+    renderArtwork(ctx, shown, s);
+  }
+
+  // ----- the preview -----
+
+  function sizePreview() {
+    if (!anim.open || !anim.info) return;
+    const stage = dom.animateStage;
+    const canvas = anim.info.canvas;
+    const maxW = Math.max(80, stage.clientWidth - 20);
+    // two columns: as tall as the dialog allows; phones: compact, since it
+    // stays at the top while the settings scroll beneath it
+    const wide = window.matchMedia('(min-width: 860px) and (min-height: 560px)').matches;
+    const limit = wide ? Math.min(620, window.innerHeight - 260)
+      : window.innerHeight < 600 ? window.innerHeight * 0.3 : Math.min(300, window.innerHeight * 0.3);
+    const maxH = Math.max(110, limit);
+    const s = Math.min(maxW / canvas.width, maxH / canvas.height);
+    const cssW = Math.max(1, Math.round(canvas.width * s));
+    const cssH = Math.max(1, Math.round(canvas.height * s));
+    const ratio = window.devicePixelRatio || 1;
+    const el = dom.animateCanvas;
+    el.style.width = cssW + 'px';
+    el.style.height = cssH + 'px';
+    el.width = Math.round(cssW * ratio);
+    el.height = Math.round(cssH * ratio);
+    if (anim.frameScene) paintPreview(anim.frameScene);
+  }
+
+  function paintPreview(sceneState) {
+    anim.frameScene = sceneState;
+    const el = dom.animateCanvas;
+    const ctx = el.getContext('2d');
+    if (!ctx) return;
+    const format = animFormat();
+    drawAnimFrame(ctx, el.width, el.height, sceneState, format);
+    // the checkerboard behind a transparent gif is an editing aid only
+    el.dataset.transparent = String(format === 'gif' && sceneState.canvas.background === TRANSPARENT);
+  }
+
+  function showPreviewMoment(k) {
+    if (!anim.open) return;
+    const state = H.stateAt(project, project.activeId, Math.max(0, Math.min(k, timeline.total)));
+    paintPreview({ canvas: state.canvas, objects: state.objects });
+  }
+
+  function resetPreview() {
+    stopPreview();
+    anim.t = 0;
+    anim.walker = null;
+    renderPreviewClock();
+  }
+
+  function togglePreview() {
+    if (anim.playing) stopPreview();
+    else startPreview();
+  }
+
+  function startPreview() {
+    if (!anim.info || anim.end <= anim.start) return;
+    const total = animDuration();
+    if (!anim.walker || anim.t >= total) {
+      anim.walker = createAnimWalker({ start: anim.start, end: anim.end }, animSpeed());
+      anim.t = 0;
+    }
+    anim.playing = true;
+    anim.t0 = performance.now() - anim.t;
+    renderAnimate();
+    const frame = (now) => {
+      if (!anim.playing) return;
+      let t = now - anim.t0;
+      if (t >= total) {
+        // a gif that plays once stops on its last moment; everything else
+        // starts again, so you can watch it more than once
+        if (animFormat() === 'gif' && !anim.loop) {
+          anim.t = total;
+          paintPreview(anim.walker.at(total).scene);
+          stopPreview();
+          return;
+        }
+        anim.walker = createAnimWalker({ start: anim.start, end: anim.end }, animSpeed());
+        anim.t0 = now;
+        t = 0;
+      }
+      anim.t = t;
+      paintPreview(anim.walker.at(t).scene);
+      renderPreviewClock();
+      anim.raf = requestAnimationFrame(frame);
+    };
+    anim.raf = requestAnimationFrame(frame);
+  }
+
+  function stopPreview() {
+    if (!anim.playing) return;
+    anim.playing = false;
+    cancelAnimationFrame(anim.raf);
+    renderAnimate();
+  }
+
+  function formatSeconds(ms) {
+    return (ms / 1000).toFixed(1) + ' s';
+  }
+
+  function renderPreviewClock() {
+    const total = animDuration();
+    dom.animateTime.textContent = total ? `${formatSeconds(Math.min(anim.t, total))} / ${formatSeconds(total)}` : '';
+    dom.animateProgress.style.width = total ? (Math.min(1, anim.t / total) * 100) + '%' : '0%';
+  }
+
+  // ----- choosing moments -----
+
+  function drawRangeMoments() {
+    if (!anim.open) return;
+    drawMoments(dom.animRangeTicks, {
+      total: timeline.total,
+      events: timeline.events,
+      range: { start: anim.start, end: anim.end },
+    });
   }
 
   function setAnimHandle(which, value) {
-    const anim = timeline.anim;
+    const total = timeline.total;
     const k = Math.round(value);
     if (which === 'start') anim.start = Math.max(0, Math.min(k, anim.end - 1));
-    else anim.end = Math.min(timeline.total, Math.max(k, anim.start + 1));
+    else anim.end = Math.min(total, Math.max(k, anim.start + 1));
     anim.active = which;
+    onAnimSettingsChanged();
+    showPreviewMoment(which === 'start' ? anim.start : anim.end);
+    drawRangeMoments();
+  }
+
+  // anything that changes the animation makes a new one: the preview starts
+  // over and a finished export is put away (the other settings stay)
+  function onAnimSettingsChanged() {
+    if (anim.job) cancelAnimExport(true);
     clearAnimResult();
-    stopPlayback(false);
-    showStateAt(which === 'start' ? anim.start : anim.end);
+    anim.status = '';
+    anim.allowReduced = false;
+    anim.gifSmall = false;
+    analyzeRange();
+    resetPreview();
+    renderAnimate();
   }
 
-  // the playhead within the chosen range: shows that moment, changes nothing
-  function scrubAnimPlayhead(k) {
-    const anim = timeline.anim;
-    const clamped = Math.max(anim.start, Math.min(anim.end, k));
-    anim.active = 'playhead';
-    if (clamped === timeline.index && !timeline.playing) {
-      renderTimelineUi();
-      return;
-    }
-    stopPlayback(false);
-    showStateAt(clamped);
+  function setupAnimRange() {
+    const rail = dom.animRange;
+    let drag = null;
+    const clamp = (f) => Math.min(1, Math.max(0, f));
+    rail.addEventListener('pointerdown', (event) => {
+      if (!timeline.total) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const rect = rail.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const at = (k) => (k / timeline.total) * rect.width;
+      let which = event.target.closest('[data-handle]') && event.target.closest('[data-handle]').dataset.handle;
+      if (!which) {
+        // the nearer handle comes to the finger
+        const toStart = Math.abs(x - at(anim.start));
+        const toEnd = Math.abs(x - at(anim.end));
+        which = toStart < toEnd || (toStart === toEnd && x < at(anim.start)) ? 'start' : 'end';
+        setAnimHandle(which, clamp(x / rect.width) * timeline.total);
+      }
+      try { rail.setPointerCapture(event.pointerId); } catch (e) { /* synthetic */ }
+      drag = { id: event.pointerId, x: event.clientX, from: anim[which], which };
+      dom.animHandles[which].focus({ preventScroll: true });
+      event.preventDefault();
+    });
+    rail.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const width = rail.getBoundingClientRect().width || 1;
+      const k = Math.round(drag.from + ((event.clientX - drag.x) / width) * timeline.total);
+      if (k !== anim[drag.which]) setAnimHandle(drag.which, k);
+    });
+    const stop = () => { drag = null; };
+    rail.addEventListener('pointerup', stop);
+    rail.addEventListener('pointercancel', stop);
+    rail.addEventListener('lostpointercapture', stop);
+    Object.entries(dom.animHandles).forEach(([which, handle]) => {
+      handle.addEventListener('keydown', (event) => {
+        const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[event.key];
+        if (step) setAnimHandle(which, anim[which] + step);
+        else if (event.key === 'Home') setAnimHandle(which, 0);
+        else if (event.key === 'End') setAnimHandle(which, timeline.total);
+        else return;
+        event.preventDefault();
+      });
+    });
   }
 
-  function renderAnimUi() {
-    const anim = timeline.anim;
+  function rangeEndText(k) {
+    if (k <= 0) return 'the very beginning';
+    return `moment ${k} · ${describeMoment(k)}`;
+  }
+
+  // why exporting is not possible right now, or '' when it is
+  function exportBlocker() {
+    if (!timeline.total) return 'add a few emoji first, then come back to bring them to life.';
+    if (anim.info && !anim.info.changes) return 'nothing you can see changes between these moments, so there is nothing to animate. try choosing more moments.';
+    return '';
+  }
+
+  function renderAnimate() {
+    if (!anim.open) return;
     const total = Math.max(1, timeline.total);
     const a = (anim.start / total) * 100;
     const b = (anim.end / total) * 100;
-    dom.timelineRange.style.left = a + '%';
-    dom.timelineRange.style.width = (b - a) + '%';
-    dom.timelineHandles.start.style.left = a + '%';
-    dom.timelineHandles.end.style.left = b + '%';
+    dom.animRangeBand.style.left = a + '%';
+    dom.animRangeBand.style.width = (b - a) + '%';
+    Object.entries(dom.animHandles).forEach(([which, handle]) => {
+      const k = anim[which];
+      handle.style.left = ((k / total) * 100) + '%';
+      handle.dataset.active = String(anim.active === which);
+      handle.setAttribute('aria-valuemin', which === 'start' ? '0' : String(anim.start + 1));
+      handle.setAttribute('aria-valuemax', which === 'start' ? String(Math.max(0, anim.end - 1)) : String(timeline.total));
+      handle.setAttribute('aria-valuenow', String(k));
+      handle.setAttribute('aria-valuetext', rangeEndText(k));
+    });
+    dom.animEnds.start.textContent = rangeEndText(anim.start);
+    dom.animEnds.end.textContent = rangeEndText(anim.end);
     const steps = anim.end - anim.start;
-    const range = steps === 1 ? `moment ${anim.end}` : `moments ${anim.start + 1}–${anim.end}`;
-    let status = `animation · ${range} · ${steps} ${steps === 1 ? 'step' : 'steps'}`;
-    // while previewing or scrubbing inside the range, say what happened
-    if (timeline.position > anim.start && (timeline.playing || anim.active === 'playhead')) {
-      status = `${range} · ${describeMoment(Math.min(anim.end, Math.max(1, Math.ceil(timeline.position))))}`;
+    const blocker = exportBlocker();
+    dom.animRangeNote.hidden = !blocker && !timeline.total;
+    dom.animRangeNote.textContent = blocker || '';
+    if (!blocker && timeline.total) {
+      dom.animRangeNote.hidden = false;
+      dom.animRangeNote.textContent = `${plural(steps, 'moment')} come to life.`.replace('1 moment come', '1 moment comes');
     }
-    if (anim.job) status = `making gif… ${Math.round(anim.job.progress * 100)}%`;
-    else if (anim.result) status = `gif ready · ${formatBytes(anim.result.blob.size)}`;
-    dom.timelineStatus.textContent = timeline.message || status;
-    dom.timelineStatus.dataset.long = String(dom.timelineStatus.textContent.length > 34);
 
-    const play = dom.timelineAnim.querySelector('[data-anim="play"]');
-    play.querySelector('.emoji-icon').textContent = timeline.playing ? '⏸️' : '▶️';
-    play.setAttribute('aria-label', timeline.playing ? 'pause the preview' : 'preview the animation');
-    dom.animSpeed.textContent = animSpeed() + '×';
-    dom.animLoop.textContent = anim.loop ? '🔁 loop' : '➡️ once';
-    dom.animLoop.dataset.name = anim.loop ? 'loops forever' : 'plays once';
-    dom.animLoop.setAttribute('aria-pressed', String(anim.loop));
-    dom.animLoop.setAttribute('aria-label', anim.loop ? 'repeat: loop continuously (tap to play once)' : 'repeat: play once (tap to loop)');
-    dom.animExport.textContent = anim.job ? 'cancel' : 'make gif';
-    dom.animExport.setAttribute('aria-busy', String(Boolean(anim.job)));
-    dom.animExport.setAttribute('aria-label', anim.job ? 'cancel making the gif' : anim.size === GIF_SMALL_SIDE ? 'make a smaller gif' : 'make gif');
-    dom.animExport.hidden = Boolean(anim.result);
-    dom.animShare.hidden = !(anim.result && anim.result.shareable);
-    dom.animDownload.hidden = !anim.result;
+    dom.animSpeedButtons.forEach((button) => button.setAttribute('aria-checked', String(Number(button.dataset.animSpeed) === anim.speedIndex)));
+    const duration = animDuration();
+    dom.animDuration.textContent = duration ? `about ${formatSeconds(duration).replace(' s', ' seconds')}` : '';
+
+    const format = animFormat();
+    dom.formatCards.forEach((card) => {
+      const kind = card.dataset.format;
+      const unavailable = kind === 'mp4' && !videoSupport;
+      card.setAttribute('aria-checked', String(kind === format));
+      card.setAttribute('aria-disabled', String(unavailable));
+      const detail = card.querySelector('.format-card__detail');
+      if (kind === 'mp4') {
+        if (videoSupport === null) detail.textContent = 'checking this browser…';
+        else if (!videoSupport) detail.textContent = 'not available in this browser';
+        else {
+          const reduced = anim.allowReduced || !videoSupport.full;
+          const size = anim.info ? videoSize(anim.info.canvas, reduced ? VIDEO_REDUCED : VIDEO_FULL) : null;
+          detail.textContent = size ? `${size.width} × ${size.height} · 30 fps` : '30 fps';
+          if (reduced) detail.textContent += ` · ${VIDEO_REDUCED.label} on this device`;
+        }
+      } else {
+        const side = anim.gifSmall ? GIF_SMALL_SIDE : GIF_LONG_SIDE;
+        detail.textContent = `${side}px · up to 256 colors`;
+      }
+    });
+    dom.animOptions.forEach((options) => { options.hidden = options.dataset.for !== format; });
+    dom.animLoopButtons.forEach((button) => button.setAttribute('aria-checked', String((button.dataset.loop === 'true') === anim.loop)));
+    dom.animVideoBg.hidden = !(anim.info && anim.info.transparent);
+    dom.animBgButtons.forEach((button) => button.setAttribute('aria-checked', String(button.dataset.videobg === anim.videoBg)));
+
+    dom.animPlay.dataset.playing = String(anim.playing);
+    dom.animPlay.setAttribute('aria-label', anim.playing ? 'pause the preview' : 'play the preview');
+    dom.animPlay.disabled = steps < 1 || !timeline.total;
+
+    const job = anim.job;
+    const result = anim.result;
+    dom.animGo.hidden = Boolean(job || result);
+    dom.animGo.setAttribute('aria-disabled', String(Boolean(blocker)));
+    let go = 'export animation';
+    if (format === 'mp4' && anim.allowReduced) go = `export video at ${VIDEO_REDUCED.label}`;
+    if (format === 'gif' && anim.gifSmall) go = 'export a smaller gif';
+    dom.animGoLabel.textContent = go;
+    dom.animGo.setAttribute('aria-label', blocker ? `${go}: ${blocker}` : go);
+    dom.animJob.hidden = !job;
+    if (job) {
+      const percent = Math.round(job.progress * 100);
+      dom.animBar.firstElementChild.style.width = percent + '%';
+      dom.animBar.setAttribute('aria-valuenow', String(percent));
+    }
+    dom.animResult.hidden = !result;
+    dom.animShare.hidden = !(result && result.shareable);
+    let status = anim.status;
+    if (job) status = `${job.kind === 'mp4' ? 'making your video' : 'making your gif'}… ${Math.round(job.progress * 100)}%`;
+    else if (result && !status) status = `${result.kind === 'mp4' ? 'your video' : 'your gif'} is ready · ${result.detail} · ${formatBytes(result.blob.size)}`;
+    else if (!status && blocker && timeline.total) status = '';
+    dom.animStatus.textContent = status;
+    renderPreviewClock();
   }
 
   function formatBytes(n) {
     return n >= 1e6 ? (n / 1e6).toFixed(1) + ' mb' : Math.max(1, Math.round(n / 1e3)) + ' kb';
   }
 
-  function onAnimControlClick(event) {
-    const button = event.target.closest('[data-anim]');
-    if (!button || !timeline.anim) return;
-    const action = button.dataset.anim;
-    const anim = timeline.anim;
-    if (action === 'play') {
-      if (timeline.playing) stopPlayback();
-      else startAnimPreview();
-    } else if (action === 'speed') {
-      anim.speedIndex = (anim.speedIndex + 1) % ANIM_SPEEDS.length;
-      clearAnimResult();
-    } else if (action === 'loop') {
-      anim.loop = !anim.loop;
-      clearAnimResult();
-    } else if (action === 'export') {
-      if (anim.job) cancelGifExport();
-      else exportGif();
-    } else if (action === 'share') {
-      shareAnimResult();
-    } else if (action === 'download') {
-      if (anim.result) downloadBlob(anim.result.blob, anim.result.name);
-    } else if (action === 'done') {
-      exitAnimMode();
-    }
-    showCaption(button.dataset.name, button);
-    renderTimelineUi();
-  }
-
-  // the preview: the start state, a short hold, the steps up to the end,
-  // then (looping) a hold and again. it shows history, never changes it.
-  function startAnimPreview() {
-    const anim = timeline.anim;
-    clearTimeout(timeline.holdTimer);
-    // from the playhead when it sits inside the range, else from the start
-    const from = anim.active === 'playhead' && timeline.index > anim.start && timeline.index < anim.end
-      ? timeline.index : anim.start;
-    showStateAt(from);
-    timeline.playing = true;
-    timeline.playState = H.stateAt(project, project.activeId, from);
-    renderTimelineUi();
-    timeline.holdTimer = setTimeout(playNextStep, from === anim.start ? ANIM_START_HOLD / animSpeed() : 0);
-  }
-
-  function animReachedEnd() {
-    const anim = timeline.anim;
-    if (!anim.loop) {
-      stopPlayback(false);
-      showStateAt(anim.end);
-      return;
-    }
-    timeline.holdTimer = setTimeout(() => {
-      if (!timeline.playing || !timeline.anim) return;
-      timeline.index = anim.start;
-      timeline.position = anim.start;
-      timeline.playState = H.stateAt(project, project.activeId, anim.start);
-      timeline.scene = { canvas: timeline.playState.canvas, objects: timeline.playState.objects };
-      renderTimelineUi();
-      requestRender();
-      timeline.holdTimer = setTimeout(playNextStep, ANIM_START_HOLD / animSpeed());
-    }, ANIM_END_HOLD / animSpeed());
-  }
-
-  // ----- gif export -----
-
-  // every frame of the animation, as states and display times (ms), the
-  // same timing as the preview: hold, steps (motion then a short rest), hold
-  function* animationFrames(anim, speed) {
-    const events = H.chronology(project, project.activeId);
-    const state = H.stateAt(project, project.activeId, anim.start);
-    const step = 1000 / GIF_FPS;
-    let time = 0;
-    yield { scene: { canvas: state.canvas, objects: state.objects }, time };
-    time += ANIM_START_HOLD / speed;
-    for (let i = anim.start; i < anim.end; i += 1) {
-      const before = { canvas: state.canvas, objects: state.objects };
-      H.step(state, events[i]);
-      const after = { canvas: state.canvas, objects: state.objects };
-      const transition = H.makeTransition(before, after);
-      const duration = (transition.visible ? PLAYBACK_STEP_MS : PLAYBACK_STEP_MS * 0.4) / speed;
-      const count = Math.max(1, Math.ceil(duration / step));
-      for (let f = 1; f <= count; f += 1) {
-        const t = f / count;
-        const motion = easeInOut(Math.min(1, t / 0.75));
-        yield { scene: t >= 1 ? after : H.sceneAt(transition, motion), time };
-        time += duration / count;
+  function onAnimateClick(event) {
+    const target = event.target;
+    const speed = target.closest('[data-anim-speed]');
+    const format = target.closest('[data-format]');
+    const loop = target.closest('[data-loop]');
+    const bg = target.closest('[data-videobg]');
+    const action = target.closest('[data-animate]');
+    if (speed) {
+      anim.speedIndex = Number(speed.dataset.animSpeed);
+      onAnimSettingsChanged();
+    } else if (format) {
+      if (format.getAttribute('aria-disabled') === 'true') {
+        anim.status = videoSupport === null
+          ? 'still checking whether this browser can make videos…'
+          : 'this browser can’t make mp4 videos on this device, so animations are saved as gifs.';
+        renderAnimate();
+        return;
+      }
+      anim.format = format.dataset.format;
+      onAnimSettingsChanged();
+      if (anim.frameScene) paintPreview(anim.frameScene);
+    } else if (loop) {
+      anim.loop = loop.dataset.loop === 'true';
+      onAnimSettingsChanged();
+    } else if (bg) {
+      anim.videoBg = bg.dataset.videobg;
+      onAnimSettingsChanged();
+      if (anim.frameScene) paintPreview(anim.frameScene);
+    } else if (action) {
+      const kind = action.dataset.animate;
+      if (kind === 'close') closeAnimate();
+      else if (kind === 'play') togglePreview();
+      else if (kind === 'export') {
+        if (action.getAttribute('aria-disabled') === 'true') {
+          anim.status = exportBlocker();
+          renderAnimate();
+          return;
+        }
+        exportAnimation();
+      } else if (kind === 'cancel') cancelAnimExport();
+      else if (kind === 'share') shareAnimResult();
+      else if (kind === 'download') {
+        if (anim.result) downloadBlob(anim.result.blob, anim.result.name);
       }
     }
-    yield { scene: null, time: time + (anim.loop ? ANIM_END_HOLD / speed : 0) }; // the end
   }
 
-  function countFrames(anim, speed) {
-    let n = 0;
-    for (const frame of animationFrames(anim, speed)) if (frame.scene) n += 1;
-    return n;
+  // segmented controls move with the arrow keys, like radio buttons
+  function onAnimateKeyDown(event) {
+    const button = event.target.closest('[role="radio"]');
+    if (!button || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const group = [...button.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')]
+      .filter((b) => b.getAttribute('aria-disabled') !== 'true');
+    const i = group.indexOf(button);
+    const next = group[(i + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + group.length) % group.length];
+    if (!next) return;
+    event.preventDefault();
+    next.click();
+    next.focus();
   }
 
-  async function exportGif() {
-    const anim = timeline.anim;
-    stopPlayback(false);
-    const speed = animSpeed();
-    const startCanvas = H.stateAt(project, project.activeId, anim.start).canvas;
-    const scale = anim.size / Math.max(startCanvas.width, startCanvas.height);
-    const width = Math.max(1, Math.round(startCanvas.width * scale));
-    const height = Math.max(1, Math.round(startCanvas.height * scale));
-    const frames = countFrames(anim, speed);
-    if (frames * width * height > GIF_MAX_PIXELS) {
-      if (anim.size === GIF_LONG_SIDE) {
-        anim.size = GIF_SMALL_SIDE;
-        showTimelineMessage('this one is long, so the gif would be very large. tap make gif again for a smaller one (320px)');
-      } else {
-        showTimelineMessage('this animation is too long for a gif. choose fewer moments');
-      }
-      renderTimelineUi();
-      return;
-    }
-    // a background that is transparent anywhere in the range makes a gif
-    // with transparency (pixels under half opaque become clear)
-    let transparent = false;
-    for (let k = anim.start; k <= anim.end && !transparent; k += 1) {
-      if (H.stateAt(project, project.activeId, k).canvas.background === TRANSPARENT) transparent = true;
-    }
+  // ----- export -----
 
-    const job = { cancelled: false, progress: 0, worker: null };
+  function animFileName(extension) {
+    return exportFileName().replace(/\.png$/, '.' + extension).replace('moji-', 'moji-animation-');
+  }
+
+  async function exportAnimation() {
+    if (anim.job || exportBlocker()) return;
+    stopPreview();
+    anim.status = '';
+    if (animFormat() === 'mp4') await exportVideo();
+    else await exportGif();
+  }
+
+  function startAnimJob(kind) {
+    const job = { kind, cancelled: false, progress: 0, cleanup: [] };
     anim.job = job;
-    renderTimelineUi();
-    const encoder = createGifEncoder(width, height, anim.loop, transparent);
-    job.worker = encoder;
+    renderAnimate();
+    return job;
+  }
+
+  function finishAnimJob(job) {
+    job.cleanup.forEach((fn) => { try { fn(); } catch (e) { /* already gone */ } });
+    job.cleanup = [];
+    if (anim.job === job) anim.job = null;
+    if (anim.open) renderAnimate();
+  }
+
+  function cancelAnimExport(quiet) {
+    const job = anim.job;
+    if (!job) return;
+    job.cancelled = true;
+    finishAnimJob(job);
+    if (!quiet) {
+      anim.status = 'export cancelled. nothing was saved.';
+      renderAnimate();
+    }
+  }
+
+  function shareableFile(blob, name, type) {
+    try {
+      const file = new File([blob], name, { type });
+      return Boolean(navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function setAnimResult(blob, name, type, kind, detail) {
+    anim.result = { blob, name, type, kind, detail, shareable: shareableFile(blob, name, type) };
+  }
+
+  function clearAnimResult() {
+    anim.result = null;
+  }
+
+  // the share sheet decides where the file goes (photos, messages, files…);
+  // opening it does not mean anything was saved
+  async function shareAnimResult() {
+    const result = anim.result;
+    if (!result) return;
+    try {
+      await navigator.share({ files: [new File([result.blob], result.name, { type: result.type })], title: 'moji' });
+    } catch (error) {
+      if (error && error.name === 'AbortError') return; // the sheet was closed
+      anim.status = 'sharing isn’t available here. use download instead.';
+      renderAnimate();
+    }
+  }
+
+  const yieldToInterface = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // gif: a frame every 1/15 s from the walker, identical frames merged into
+  // one longer frame, encoded in a worker a few frames at a time
+  async function exportGif() {
+    const info = analyzeRange();
+    const speed = animSpeed();
+    const side = anim.gifSmall ? GIF_SMALL_SIDE : GIF_LONG_SIDE;
+    const scale = side / Math.max(info.canvas.width, info.canvas.height);
+    const width = Math.max(1, Math.round(info.canvas.width * scale));
+    const height = Math.max(1, Math.round(info.canvas.height * scale));
+    const total = animDuration();
+    const frames = Math.max(1, Math.ceil((total / 1000) * GIF_FPS));
+    if (frames * width * height > GIF_MAX_PIXELS) {
+      if (!anim.gifSmall) {
+        anim.gifSmall = true;
+        anim.status = 'this one is long, so the gif would be very large. you can export a smaller one (320px), or choose fewer moments.';
+      } else {
+        anim.status = 'this animation is too long for a gif. choose fewer moments, or a faster speed.';
+      }
+      renderAnimate();
+      return;
+    }
+    const job = startAnimJob('gif');
+    const encoder = createGifEncoder(width, height, anim.loop, info.transparent);
+    job.cleanup.push(() => encoder.close());
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    let previous = null;  // { pixels, time }
-    let rendered = 0;
+    const walker = createAnimWalker({ start: anim.start, end: anim.end }, speed);
+    let previous = null; // { pixels, time }
     try {
-      for (const frame of animationFrames(anim, speed)) {
+      for (let n = 0; n <= frames; n += 1) {
         if (job.cancelled) return;
+        const time = Math.min(total, (n * 1000) / GIF_FPS);
         let pixels = null;
-        if (frame.scene) {
-          // frames use the startState canvas size; a size change in the range is scaled to fit
-          const s = Math.min(width / frame.scene.canvas.width, height / frame.scene.canvas.height);
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.clearRect(0, 0, width, height);
-          renderArtwork(ctx, frame.scene, s);
+        if (n < frames) {
+          drawAnimFrame(ctx, width, height, walker.at(time).scene, 'gif');
           pixels = ctx.getImageData(0, 0, width, height).data;
-          rendered += 1;
+          // an identical frame only lengthens the one before (smaller files)
+          if (previous && samePixels(previous.pixels, pixels)) continue;
         }
-        // an identical frame only lengthens the one before (smaller files)
-        if (previous && pixels && samePixels(previous.pixels, pixels)) continue;
         if (previous) {
-          const delay = Math.round(frame.time / 10) - Math.round(previous.time / 10);
+          const delay = Math.max(2, Math.round((n < frames ? time : total) / 10) - Math.round(previous.time / 10));
           await encoder.frame(previous.pixels, delay);
         }
         if (!pixels) break;
-        previous = { pixels, time: frame.time };
-        job.progress = Math.min(0.95, rendered / frames);
-        renderTimelineUi();
-        // let the interface breathe between frames
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        previous = { pixels, time };
+        job.progress = Math.min(0.95, n / frames);
+        renderAnimate();
+        await yieldToInterface();
       }
       if (job.cancelled) return;
       const bytes = await encoder.finish();
       if (job.cancelled) return;
-      const blob = new Blob([bytes], { type: 'image/gif' });
-      const name = exportFileName().replace(/\.png$/, '.gif').replace('moji-', 'moji-animation-');
-      let shareable = false;
-      try {
-        const file = new File([blob], name, { type: 'image/gif' });
-        shareable = Boolean(navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
-      } catch (error) {
-        shareable = false;
-      }
-      anim.result = { blob, name, shareable };
-      anim.size = GIF_LONG_SIDE;
+      setAnimResult(new Blob([bytes], { type: 'image/gif' }), animFileName('gif'), 'image/gif', 'gif', `${width} × ${height}`);
+      anim.gifSmall = false;
     } catch (error) {
-      if (!job.cancelled) showTimelineMessage('the gif could not be made on this device');
+      if (!job.cancelled) anim.status = 'the gif couldn’t be made on this device. try fewer moments.';
     } finally {
-      if (anim.job === job) anim.job = null;
-      encoder.close();
-      if (timeline.anim === anim) renderTimelineUi();
+      finishAnimJob(job);
+    }
+  }
+
+  // video: a frame every 1/30 s from the walker, drawn at full size and
+  // handed straight to the browser's h.264 encoder (only a few frames wait
+  // at a time, each released once encoded), then packed into an mp4 here.
+  // deterministic: it never depends on the device keeping up in real time.
+  async function exportVideo() {
+    const info = analyzeRange();
+    const total = animDuration();
+    if (total > VIDEO_MAX_MS) {
+      anim.status = 'this animation is longer than 10 minutes. choose fewer moments, or a faster speed.';
+      renderAnimate();
+      return;
+    }
+    const limits = anim.allowReduced ? VIDEO_REDUCED : VIDEO_FULL;
+    const size = videoSize(info.canvas, limits);
+    const config = await findVideoConfig(size.width, size.height);
+    if (!config) {
+      if (!anim.allowReduced) {
+        const reduced = videoSize(info.canvas, VIDEO_REDUCED);
+        if (await findVideoConfig(reduced.width, reduced.height)) {
+          anim.allowReduced = true;
+          anim.status = `full quality (${VIDEO_FULL.label}) isn’t available on this device. you can export at ${VIDEO_REDUCED.label} instead, or choose gif.`;
+          renderAnimate();
+          return;
+        }
+      }
+      anim.status = 'this device can’t make this video. gif still works.';
+      renderAnimate();
+      return;
+    }
+    const job = startAnimJob('mp4');
+    const frames = Math.max(1, Math.ceil((total / 1000) * VIDEO_FPS));
+    const samples = [];
+    let description = null;
+    let failure = null;
+    const encoder = new VideoEncoder({
+      output(chunk, meta) {
+        if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+          const d = meta.decoderConfig.description;
+          description = d instanceof ArrayBuffer ? new Uint8Array(d.slice(0)) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength).slice();
+        }
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        samples.push({ data, key: chunk.type === 'key', timestamp: chunk.timestamp });
+      },
+      error(error) {
+        failure = error || new Error('encoder error');
+      },
+    });
+    job.cleanup.push(() => { if (encoder.state !== 'closed') encoder.close(); });
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    const walker = createAnimWalker({ start: anim.start, end: anim.end }, animSpeed());
+    const frameUs = 1e6 / VIDEO_FPS;
+    try {
+      encoder.configure({ ...config, latencyMode: 'quality' });
+      for (let n = 0; n < frames; n += 1) {
+        if (job.cancelled) return;
+        if (failure) throw failure;
+        drawAnimFrame(ctx, size.width, size.height, walker.at((n * 1000) / VIDEO_FPS).scene, 'mp4');
+        const frame = new VideoFrame(canvas, { timestamp: Math.round(n * frameUs), duration: Math.round(frameUs) });
+        try {
+          encoder.encode(frame, { keyFrame: n % (VIDEO_FPS * 2) === 0 });
+        } finally {
+          frame.close();
+        }
+        while (encoder.encodeQueueSize > 2 && !failure && !job.cancelled) await new Promise((resolve) => setTimeout(resolve, 4));
+        job.progress = Math.min(0.95, (n + 1) / frames);
+        if (n % 3 === 0) renderAnimate();
+        await yieldToInterface();
+      }
+      await encoder.flush();
+      if (job.cancelled) return;
+      if (failure) throw failure;
+      if (!description || samples.length !== frames) throw new Error('incomplete video');
+      const delta = VIDEO_TIMESCALE / VIDEO_FPS;
+      // frames arrive in decode order; an encoder that reorders gets
+      // composition offsets so they still show in the right order
+      const order = samples.map((s) => Math.round((s.timestamp / 1e6) * VIDEO_TIMESCALE));
+      const bytes = window.MojiMp4.mux({
+        width: size.width,
+        height: size.height,
+        timescale: VIDEO_TIMESCALE,
+        avcC: description,
+        samples: samples.map((s, i) => ({ data: s.data, key: s.key, duration: delta, offset: order[i] - i * delta })),
+      });
+      samples.length = 0;
+      setAnimResult(new Blob([bytes], { type: 'video/mp4' }), animFileName('mp4'), 'video/mp4', 'mp4', `${size.width} × ${size.height}`);
+    } catch (error) {
+      if (!job.cancelled) anim.status = 'the video couldn’t be made on this device. gif still works.';
+    } finally {
+      finishAnimJob(job);
     }
   }
 
@@ -5627,7 +8944,6 @@
         frame: (pixels, delay) => { encoder.addFrame(pixels, delay); return Promise.resolve(); },
         finish: () => Promise.resolve(encoder.finish()),
         close: () => {},
-        terminate: () => {},
       };
     }
     let pending = 0;
@@ -5666,59 +8982,49 @@
         });
       },
       close() { worker.terminate(); },
-      terminate() { worker.terminate(); },
     };
   }
 
-  function cancelGifExport() {
-    const anim = timeline.anim;
-    if (!anim || !anim.job) return;
-    anim.job.cancelled = true;
-    if (anim.job.worker) anim.job.worker.terminate();
-    anim.job = null;
-    showTimelineMessage('gif export cancelled');
-  }
 
-  function clearAnimResult() {
-    if (timeline.anim) timeline.anim.result = null;
-  }
-
-  // the share sheet decides where the gif goes (photos, messages, files…);
-  // opening it does not mean anything was saved
-  async function shareAnimResult() {
-    const result = timeline.anim && timeline.anim.result;
-    if (!result) return;
-    try {
-      await navigator.share({ files: [new File([result.blob], result.name, { type: 'image/gif' })], title: 'moji' });
-    } catch (error) {
-      if (error && error.name === 'AbortError') return; // the user closed the sheet
-      showTimelineMessage('sharing is not available here; use ⬇️ download instead');
-    }
-  }
-
-  /* 18b. ✨ tour (first-time tutorial)
+  /* 18b. welcome and intro (first visit)
      ------------------------------------------------------------------------
-     an optional, 30-60 second tour on the real canvas with the real tools.
-     a genuinely new visitor gets a small "new here? ✨" invitation; nobody
-     is sent through it. returning users (any artwork, history, projects,
-     an older save, emoji preferences, or an earlier choice) never see the
-     invitation. ❓ help → ✨ show me around replays it at any time.
+     a first-time visitor sees the welcome (what moji is, one "let’s play"
+     button) before any tools. it asks for nothing. returning visitors never
+     see it: they go straight to their most recent project.
 
-     steps advance on what the user actually does, using moji's own events:
-       1 add     an emoji placed (placeEmoji)
-       2 move    a completed move (endTransform with a move)
-       3 resize  a completed resize or rotation (endTransform); "continue"
-                 is offered for anyone who cannot make that gesture
-       4 tools   🎨 opened (setToolsExpanded)
-       ✨ done   "finish"
-     prompts are interface only: they never touch the artwork or history.
-     skip (or escape) ends the tour at any step and leaves everything as is.
+     who is new: someone with no moji preference at all in localstorage
+     (moji.persist-asked aside: it is written on load).
+     anyone who used an earlier moji has at least one (the tour's state,
+     favorites, recents, an older save, a migration marker…), so they are
+     remembered as welcomed without being shown anything. once the library
+     has loaded, a visitor whose project already holds something (artwork,
+     history, other projects) is also let through quietly.
+
+     "let’s play" opens the real canvas and a three-moment intro:
+       1 choose  "pick an emoji you like."   (+ and the picker)
+       2 place   "tap anywhere to place it." (placing, as many as you like)
+       3 play    done, then move, resize, rotate: in the words of the input
+                 in use
+       ✨ a short "it’s all yours" that fades on its own
+     it advances on what the user actually does (moji's own events), never
+     asks for every gesture, and is skippable at every step (skip, or esc).
+     prompts are interface only: they never add objects, never write
+     history and never appear in an export. ❓ help → ✨ show me around
+     replays the intro on the artwork as it is, changing nothing.
      ======================================================================== */
 
-  const TUTORIAL_KEY = 'moji.tutorial'; // 'started', 'done', 'skipped', 'returning' (localstorage, no cookies)
+  const WELCOME_KEY = 'moji.welcome';  // 'done' (localstorage, no cookies)
+  const TUTORIAL_KEY = 'moji.tutorial'; // 'started', 'done', 'skipped', 'returning' (kept from 0.0.3)
+  const TOUR_DONE_DELAY = 2600;         // ms the closing line stays
+  const welcome = {
+    open: false,
+    settleTimer: null,
+    playRequested: false, // "let’s play" before the library had loaded
+  };
   const tour = {
-    step: 0,          // 0 = off; 1-4 the steps; 5 the finish
-    objectId: null,   // the emoji placed in step 1
+    step: 0,          // 0 = off; 1 choose, 2 place, 3 play, 4 the closing line
+    objectId: null,   // the emoji placed in step 2
+    timer: null,
   };
 
   function readTutorialState() {
@@ -5729,49 +9035,113 @@
     try { window.localStorage.setItem(TUTORIAL_KEY, value); } catch (error) { /* a preference */ }
   }
 
-  // after the project has loaded: a new visitor sees the invitation; anyone
-  // with something already made is remembered as returning, quietly
-  async function considerTutorialInvite() {
-    if (readTutorialState()) return;
-    let returning = doc.objects.length > 0 || H.chronology(project, project.activeId).length > 0 ||
-      project.branches.length > 1 || favorites.length > 0 || recents.length > 0;
+  function writeWelcomeDone() {
+    try { window.localStorage.setItem(WELCOME_KEY, 'done'); } catch (error) { /* a preference */ }
+  }
+
+  // before anything loads: is this someone moji has never met?
+  function isFirstVisit() {
     try {
-      if (window.localStorage.getItem(STORAGE_KEY)) returning = true; // an older moji save
-    } catch (error) { /* ignore */ }
+      const ls = window.localStorage;
+      for (let i = 0; i < ls.length; i++) {
+        const key = ls.key(i);
+        // moji.persist-asked is written on load, before anyone has played
+        if (!key || !key.startsWith('moji.') || key === 'moji.persist-asked') continue;
+        if (key !== WELCOME_KEY) writeWelcomeDone(); // an earlier moji: welcomed, quietly
+        return false;
+      }
+      return true;
+    } catch (error) {
+      // nothing could be remembered here, so the welcome would come back on
+      // every visit: skip it (❓ help still has the intro)
+      return false;
+    }
+  }
+
+  // shown at once as a plain dark cover ("pending"): its words and button
+  // appear only once the library has loaded and confirmed that this really
+  // is a first visit (settleWelcome), so a returning visitor whose
+  // localstorage was cleared never sees the welcome flash by
+  const WELCOME_SETTLE_LIMIT = 2500; // ms: if the library is very slow, show it anyway
+
+  function showWelcome() {
+    welcome.open = true;
+    dom.welcome.hidden = false;
+    dom.welcome.dataset.state = 'pending';
+    dom.welcome.classList.remove('is-leaving');
+    welcome.settleTimer = setTimeout(revealWelcome, WELCOME_SETTLE_LIMIT);
+    document.body.dataset.welcome = 'open';
+    // nothing behind it can be reached, by touch, mouse or keyboard
+    Array.from(document.body.children).forEach((el) => {
+      if (el !== dom.welcome && el.tagName !== 'SCRIPT') el.inert = true;
+    });
+  }
+
+  function revealWelcome() {
+    clearTimeout(welcome.settleTimer);
+    if (welcome.open) dom.welcome.dataset.state = 'ready';
+  }
+
+  function hideWelcome() {
+    if (!welcome.open) return;
+    welcome.open = false;
+    clearTimeout(welcome.settleTimer);
+    requestRender();
+    delete document.body.dataset.welcome;
+    Array.from(document.body.children).forEach((el) => {
+      if (el !== dom.welcome) el.inert = false;
+    });
+    dom.welcome.classList.add('is-leaving');
+    setTimeout(() => {
+      if (!welcome.open) dom.welcome.hidden = true;
+    }, reducedMotion.matches ? 0 : PANEL_HIDE_DELAY + 120);
+  }
+
+  function onWelcomePlay() {
+    writeWelcomeDone();
+    hideWelcome();
+    if (libraryReady) startTutorial();
+    else welcome.playRequested = true; // finishLoading starts it
+  }
+
+  // after the project has loaded
+  async function settleWelcome() {
+    if (welcome.playRequested) {
+      welcome.playRequested = false;
+      startTutorial();
+      return;
+    }
+    if (!welcome.open) return;
+    let returning = doc.objects.length > 0 || H.chronology(project, project.activeId).length > 0 ||
+      project.branches.length > 1;
     if (!returning && libraryMode === 'idb') {
       try {
         if ((await Library.listProjects()).length > 1) returning = true;
       } catch (error) { /* ignore */ }
     }
+    if (!welcome.open) return;
     if (returning) {
-      writeTutorialState('returning');
-      return;
+      writeWelcomeDone();
+      hideWelcome(); // only the dark cover was ever shown
+    } else {
+      revealWelcome();
     }
-    showAnimated(dom.tutorialInvite);
   }
 
-  function closeTutorialInvite() {
-    if (dom.tutorialInvite.hidden || !dom.tutorialInvite.classList.contains('is-open')) return false;
-    hideAnimated(dom.tutorialInvite);
-    return true;
-  }
-
-  function onInviteClick(event) {
-    const button = event.target.closest('[data-invite]');
-    if (!button) return;
-    closeTutorialInvite();
-    if (button.dataset.invite === 'start') startTutorial();
-    else writeTutorialState('skipped');
+  // tap or click: the words follow the last input used (a laptop with a
+  // touch screen gets whichever the person is using right now)
+  function usingMouse() {
+    return outlineStyle === 'box';
   }
 
   function startTutorial() {
-    closeTutorialInvite();
     closePanel();
     closeObjectMenu();
     if (timeline.open) closeTimeline();
-    if (mode !== 'idle') setMode('idle');
+    finishPlacing({ select: false });
+    clearTimeout(tour.timer);
     tour.objectId = null;
-    // an interrupted tour is not offered again (❓ help replays it)
+    // an interrupted intro is not offered again (❓ help replays it)
     if (!['done', 'skipped'].includes(readTutorialState())) writeTutorialState('started');
     setTutorialStep(1);
     setToolsExpanded(true); // ➕ is in the toolbox
@@ -5779,16 +9149,18 @@
 
   function setTutorialStep(step) {
     tour.step = step;
+    clearTimeout(tour.timer);
     document.querySelectorAll('.tutorial-highlight').forEach((el) => el.classList.remove('tutorial-highlight'));
     if (step === 0) {
       hideAnimated(dom.tutorial);
+      requestRender(); // the empty-canvas hint may return
       return;
     }
-    dom.tutorialContinue.hidden = step !== 3;
-    dom.tutorialFinish.hidden = step !== 5;
-    dom.tutorialSkip.hidden = step === 5;
-    dom.tutorialStep.textContent = step <= 4 ? `${step} of 4` : '';
-    if (step === 4) setToolsExpanded(false); // the next step is opening it
+    dom.tutorialSkip.hidden = step >= 3;
+    dom.tutorialFinish.hidden = step !== 3;
+    dom.tutorialStep.textContent = step <= 3 ? `${step} of 3` : '';
+    dom.tutorialStep.hidden = step > 3;
+    if (step === 4) tour.timer = setTimeout(() => endTutorial('done'), TOUR_DONE_DELAY);
     if (dom.tutorial.hidden) showAnimated(dom.tutorial);
     updateTutorial();
   }
@@ -5796,53 +9168,53 @@
   function endTutorial(state) {
     writeTutorialState(state);
     setTutorialStep(0);
-    if (state === 'done') setToolsExpanded(false); // back to the usual, quiet state
   }
 
-  // text and highlight follow what is on screen (picker open, placing…)
+  // the instruction, and a smaller line on how (empty when the first is enough)
   function tutorialText() {
+    const verb = usingMouse() ? 'click' : 'tap';
     switch (tour.step) {
       case 1:
-        if (mode === 'place') return 'tap the canvas to place it ✨';
-        if (openPanel === 'picker') return 'pick any emoji';
-        return dom.tools.dataset.expanded === 'true' ? 'tap ➕ to add an emoji' : 'tap 🎨, then ➕ to add an emoji';
+        if (openPanel === 'picker') return ['pick an emoji you like.', ''];
+        return ['pick an emoji you like.', dom.tools.dataset.expanded === 'true'
+          ? `${verb} + to see them all`
+          : `${verb} 🎨, then + to see them all`];
       case 2:
-        return 'drag your emoji somewhere ✨';
+        return [`${verb} anywhere to place it.`, ''];
       case 3:
-        return outlineStyle === 'box' ? 'use the handles to resize or rotate' : 'use two fingers to resize or rotate';
+        return usingMouse()
+          ? ['drag the emoji to move it around.', 'the corner dot resizes · the top dot rotates']
+          : ['drag the emoji to move it around.', 'pinch to resize, twist to rotate'];
       case 4:
-        return 'there’s more to explore in 🎨';
-      case 5:
-        return 'you’re ready! ✨ these are your tools: try them whenever you like.';
+        return ['nice! ✨ now it’s all yours.', ''];
       default:
-        return '';
+        return ['', ''];
     }
   }
 
   function tutorialTarget() {
-    switch (tour.step) {
-      case 1:
-        if (mode === 'place' || openPanel === 'picker') return null;
-        return dom.tools.dataset.expanded === 'true' ? dom.addTool : dom.toolsAnchor;
-      case 4:
-        return dom.toolsAnchor;
-      default:
-        return null;
-    }
+    if (tour.step !== 1 || openPanel === 'picker') return null;
+    return dom.tools.dataset.expanded === 'true' ? dom.addTool : dom.toolsAnchor;
   }
 
   function updateTutorial() {
     if (!tour.step) return;
-    const text = tutorialText();
+    // step 1 and 2 follow what is on screen: an emoji chosen, or placing
+    // finished before anything was placed
+    if (tour.step === 1 && placing.emoji) tour.step = 2;
+    else if (tour.step === 2 && !placing.emoji) tour.step = 1;
+    dom.tutorialStep.textContent = tour.step <= 3 ? `${tour.step} of 3` : '';
+    const [text, hint] = tutorialText();
     if (dom.tutorialText.textContent !== text) dom.tutorialText.textContent = text;
+    if (dom.tutorialHint.textContent !== hint) dom.tutorialHint.textContent = hint;
     const target = tutorialTarget();
     document.querySelectorAll('.tutorial-highlight').forEach((el) => { if (el !== target) el.classList.remove('tutorial-highlight'); });
     if (target && !target.classList.contains('tutorial-highlight')) target.classList.add('tutorial-highlight');
     positionTutorial();
   }
 
-  // under the toolbox for the tool steps; next to the emoji for the editing
-  // steps; always inside the screen and clear of the timeline
+  // under the toolbox while choosing and placing; next to the emoji while
+  // playing with it; always inside the screen and clear of the timeline
   function positionTutorial() {
     const box = dom.tutorial;
     const w = box.offsetWidth;
@@ -5851,19 +9223,18 @@
     const bottomLimit = dom.timelineBar.getBoundingClientRect().top - 8;
     let x;
     let y;
-    const object = (tour.step === 2 || tour.step === 3) && doc.objects.find((o) => o.id === tour.objectId);
+    const object = tour.step >= 3 && doc.objects.find((o) => o.id === tour.objectId);
     if (object) {
       const c = worldToScreen(object.x, object.y);
       const half = Math.max(24, (object.size * view.scale) / 2);
-      const clear = outlineStyle === 'box' ? 36 : 14; // keep the handles free
+      const clear = usingMouse() ? 36 : 14; // keep the handles free
       x = c.x - w / 2;
       y = c.y + half + clear;
       if (y + h > bottomLimit) y = c.y - half - clear - ROTATE_HANDLE_OFFSET - h;
     } else {
       const tools = dom.tools.getBoundingClientRect();
       let top = tools.bottom;
-      if (!dom.toolsDrop.hidden) top = Math.max(top, dom.toolsDrop.getBoundingClientRect().bottom);
-      // step 1 lines up with ➕ (the toolbox's left column)
+        // step 1 lines up with ➕ (the toolbox's left column)
       x = tour.step === 1 && dom.tools.dataset.expanded === 'true' ? dom.addTool.getBoundingClientRect().left : tools.right - w;
       y = top + 10;
       if (openPanel === 'picker') {
@@ -5872,7 +9243,7 @@
         y = Math.min(y, sheet.top - h - 10);
       }
     }
-    x = Math.min(Math.max(x, margin), viewportWidth - w - margin);
+    x = Math.min(Math.max(x, safe.left + margin), viewportWidth - safe.right - w - margin);
     y = Math.min(Math.max(y, margin), Math.max(margin, bottomLimit - h));
     box.style.transform = '';
     box.style.left = Math.round(x) + 'px';
@@ -5882,15 +9253,13 @@
   // the hooks: called by moji's own actions
   function tutorialEvent(type, detail) {
     if (!tour.step) return;
-    if (type === 'placed' && tour.step === 1) {
+    if (type === 'placed' && tour.step <= 2) {
       tour.objectId = detail.id;
-      setTutorialStep(2);
-    } else if (type === 'transformed' && tour.step === 2 && detail.includes('move')) {
       setTutorialStep(3);
-    } else if (type === 'transformed' && tour.step === 3 && (detail.includes('resize') || detail.includes('rotate'))) {
-      setTutorialStep(4);
-    } else if (type === 'tools-open' && tour.step === 4) {
-      setTutorialStep(5);
+    } else if (type === 'transformed' && tour.step === 3) {
+      // a real move of the emoji ends it (a resize or rotation alone, from a
+      // pinch, keeps the invitation to drag it)
+      if (detail.includes('move')) setTutorialStep(4);
     } else {
       updateTutorial();
     }
@@ -5902,8 +9271,54 @@
     const action = button.dataset.tutorial;
     if (action === 'skip') endTutorial('skipped');
     else if (action === 'finish') endTutorial('done');
-    else if (action === 'continue' && tour.step === 3) setTutorialStep(4);
   }
+
+  /* 18c. offline (service worker, sw.js)
+     ------------------------------------------------------------------------
+     once moji has opened online, sw.js keeps its files on the device so it
+     also opens offline. updates download in the background and are used the
+     next time moji starts; nothing ever reloads by itself (see sw.js).
+
+     on a development host (localhost, 127.0.0.1, [::1]) it is off unless
+     turned on with ?sw=on, so edits always show; ?sw=off turns it off again
+     and removes moji's cached files (never projects or preferences).
+     ======================================================================== */
+
+  function isDevelopmentHost() {
+    return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname) || location.hostname.endsWith('.localhost');
+  }
+
+  async function setupOffline() {
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+    const container = navigator.serviceWorker;
+    try {
+      const wanted = new URLSearchParams(location.search).get('sw');
+      if (wanted === 'off') {
+        const registrations = await container.getRegistrations();
+        await Promise.all(registrations.map((r) => r.unregister()));
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((k) => k.startsWith('moji-shell-')).map((k) => caches.delete(k)));
+        return;
+      }
+      if (isDevelopmentHost() && wanted !== 'on' && !(await container.getRegistration())) return;
+      const hadController = !!container.controller;
+      const registration = await container.register('sw.js', { updateViaCache: 'none' });
+      // a new version finished downloading while an older one runs this page
+      registration.addEventListener('updatefound', () => {
+        const next = registration.installing;
+        if (!next) return;
+        next.addEventListener('statechange', () => {
+          if (next.state === 'installed' && hadController) {
+            showToast('a new version of moji is ready. it opens the next time you start moji');
+          }
+        });
+      });
+    } catch (error) {
+      // no offline support here (private mode, a blocked worker…): moji
+      // simply keeps working online
+    }
+  }
+
 
   /* 18. caption and toast
      ------------------------------------------------------------------------
@@ -5930,14 +9345,6 @@
     const gap = 8;
     const margin = 8;
     const box = anchor.getBoundingClientRect();
-    // where the tab is heading (it may still be sliding or growing)
-    const bar = dom.tools.getBoundingClientRect();
-    const tab = {
-      left: bar.left - tabDepth(),
-      right: bar.left,
-      top: bar.top,
-      bottom: bar.top + tabBottom(),
-    };
     let x;
     let y;
     // a caption lines up with an edge of the shape it comes from: the
@@ -5948,10 +9355,11 @@
       return centre < shape.left + shape.width / 2 ? shape.left : shape.right - width;
     };
 
-    if (anchor === dom.dropButton) {
-      // under the tab, flush with its left edge
-      x = tab.left;
-      y = tab.bottom + gap;
+    if (dom.placer.contains(anchor)) {
+      // above the placing bar, centred on it
+      const shape = dom.placer.getBoundingClientRect();
+      x = shape.left + shape.width / 2 - width / 2;
+      y = shape.top - height - gap;
     } else if (dom.timeline.contains(anchor)) {
       // above the whole timeline, never over its slider
       const shape = dom.timeline.getBoundingClientRect();
@@ -5963,8 +9371,6 @@
       const shape = dom.tools.getBoundingClientRect();
       x = shape.right - width;
       y = shape.bottom + gap;
-      // (the tab sits to the left of the panel, beside ➕'s row, so it never
-      // covers this caption)
     } else if (dom.cornerBar.contains(anchor)) {
       const shape = anchor.getBoundingClientRect();
       x = shape.left;
@@ -6016,24 +9422,36 @@
     dom.tools = $('.tools');
     dom.toolsRow = $('.tools__row');
     dom.toolsAnchor = $('.tools__anchor');
-    dom.clearTool = $('[data-tool="clear"]');
+    dom.clearTool = $('[data-erase="artwork"]');
+    dom.eraseEverything = $('[data-erase="everything"]');
     dom.undoTool = $('[data-tool="undo"]');
     dom.redoTool = $('[data-tool="redo"]');
     dom.exportTool = $('[data-tool="export"]');
     dom.addTool = $('[data-tool="add"]');
-    dom.toolsDrop = $('.tools-drop');
+    dom.drawTool = $('[data-tool="draw"]');
+    dom.adjustBar = $('.control-bar--adjust');
+    dom.adjustArt = $('.adjust__art');
+    dom.adjustTitle = $('.adjust__title');
+    dom.adjustHint = $('.adjust__hint');
+    dom.adjustControls = $('.adjust__controls');
+    dom.placerBar = $('.control-bar--placer');
+    dom.placer = $('.placer');
+    dom.placerToggle = $('.placer__toggle');
+    dom.placerEmoji = $('.placer__emoji');
+    dom.placerState = $('.placer__state');
+    dom.placerDone = $('.placer__done');
     dom.toolsShape = $('.tools-shape');
     dom.toolsShapeGlass = $('.tools-shape__glass');
     dom.toolsShapePaths = [...document.querySelectorAll('.tools-shape svg path')];
-    dom.dropButton = $('.tools-drop__button');
     dom.caption = $('.caption');
     dom.shareChip = $('.share-chip');
     dom.exportMenu = $('.export-menu');
-    dom.tutorialInvite = $('.tutorial-invite');
+    dom.welcome = $('.welcome');
+    dom.welcomePlay = $('.welcome__play');
     dom.tutorial = $('.tutorial');
     dom.tutorialText = $('.tutorial__text');
+    dom.tutorialHint = $('.tutorial__hint');
     dom.tutorialStep = $('.tutorial__step');
-    dom.tutorialContinue = $('[data-tutorial="continue"]');
     dom.tutorialFinish = $('[data-tutorial="finish"]');
     dom.tutorialSkip = $('[data-tutorial="skip"]');
     dom.favoritePop = $('.favorite-pop');
@@ -6051,32 +9469,58 @@
     dom.helpClose = $('.help__close');
     dom.helpBody = $('.help__body');
     dom.timeline = $('.timeline');
-    dom.timelineToggle = $('.timeline__toggle');
-    dom.timelinePanel = $('.timeline__panel');
-    dom.timelineStatus = $('.timeline__status');
+    dom.timelinePill = $('.timeline-pill');
+    dom.timelineCollapse = $('.timeline__collapse');
+    dom.timelineMoment = $('.timeline__moment');
+    dom.timelineBranch = $('.timeline__branch');
+    dom.timelineCount = $('.timeline__count');
     dom.timelineScrubber = $('.timeline__scrubber');
     dom.timelineTicks = $('.timeline__ticks');
     dom.timelineFill = $('.timeline__fill');
     dom.timelineKnob = $('.timeline__knob');
-    dom.timelineControls = $('.timeline__controls');
-    dom.resetButton = $('.timeline__reset');
-    dom.timelineAnim = $('.timeline__anim');
-    dom.timelineRange = $('.timeline__range');
-    dom.timelineHandles = { start: $('.timeline__handle[data-handle="start"]'), end: $('.timeline__handle[data-handle="end"]') };
-    dom.animSpeed = $('[data-anim="speed"]');
-    dom.animLoop = $('[data-anim="loop"]');
-    dom.animExport = $('[data-anim="export"]');
-    dom.animShare = $('[data-anim="share"]');
-    dom.animDownload = $('[data-anim="download"]');
+    dom.erase = $('.erase');
+    dom.eraseConfirm = $('.erase__confirm');
     dom.playButton = $('[data-timeline="play"]');
-    dom.speedButton = $('[data-timeline="speed"]');
-    dom.branchHereButton = $('[data-timeline="branch"]');
+    dom.prevButton = $('[data-timeline="prev"]');
+    dom.nextButton = $('[data-timeline="next"]');
+    dom.speedButtons = [...document.querySelectorAll('.timeline__speeds [data-speed]')];
     dom.branches = $('.branches');
     dom.branchesList = $('.branches__list');
     dom.branchesCount = $('.branches__count');
-    dom.objectMenu = $('.object-menu');
-    dom.menuButtons = [...document.querySelectorAll('.object-menu [data-menu]')];
-    dom.menuRows = [...document.querySelectorAll('.object-menu__row')];
+    dom.branchesGrow = $('.branches__grow');
+    dom.branchesGrowThumb = $('.branches__grow-thumb');
+    dom.branchesFrom = $('.branches__grow-from');
+    dom.branchesLimit = $('.branches__limit');
+    dom.scrim = $('.scrim');
+    dom.animate = $('.animate');
+    dom.animateStage = $('.animate__stage');
+    dom.animateCanvas = $('.animate__canvas');
+    dom.animateTime = $('.animate__time');
+    dom.animateProgress = $('.animate__progress > span');
+    dom.animPlay = $('[data-animate="play"]');
+    dom.animRange = $('.anim-range');
+    dom.animRangeTicks = $('.anim-range__ticks');
+    dom.animRangeBand = $('.anim-range__band');
+    dom.animHandles = { start: $('.anim-range__handle[data-handle="start"]'), end: $('.anim-range__handle[data-handle="end"]') };
+    dom.animEnds = { start: $('[data-end="start"]'), end: $('[data-end="end"]') };
+    dom.animRangeNote = $('[data-note="range"]');
+    dom.animSpeedButtons = [...document.querySelectorAll('[data-anim-speed]')];
+    dom.animDuration = $('.animate__duration');
+    dom.formatCards = [...document.querySelectorAll('.format-card')];
+    dom.animOptions = [...document.querySelectorAll('.animate__options')];
+    dom.animLoopButtons = [...document.querySelectorAll('[data-loop]')];
+    dom.animVideoBg = $('.animate__videobg');
+    dom.animBgButtons = [...document.querySelectorAll('[data-videobg]')];
+    dom.animGo = $('.animate__go');
+    dom.animGoLabel = $('.animate__go-label');
+    dom.animJob = $('.animate__job');
+    dom.animBar = $('.animate__bar');
+    dom.animResult = $('.animate__result');
+    dom.animShare = $('[data-animate="share"]');
+    dom.animStatus = $('.animate__status');
+    dom.objectMenu = $('.bubble');
+    dom.bubbleBody = $('.bubble__body');
+    dom.bubbleTrigger = $('.bubble-trigger');
     dom.toast = $('.toast');
     dom.canvasPanel = $('.canvas-panel');
     dom.canvasSizeForm = $('.canvas-panel__size');
@@ -6094,6 +9538,10 @@
     dom.pickerSearch = $('.picker__search');
     dom.pickerCategories = $('.picker__categories');
     dom.pickerGrid = $('.picker__grid');
+    dom.pickerTabs = $('.picker__tabs');
+    dom.pickerStrip = $('.picker__strip');
+    dom.pickerView = $('.picker__view');
+    dom.pickerAll = $('.picker__all');
   }
 
   function bindEvents() {
@@ -6112,13 +9560,14 @@
     dom.toolsRow.addEventListener('click', onToolClick);
 
     // tools drop-down and captions
-    dom.dropButton.addEventListener('click', onDropClick);
+    dom.placer.addEventListener('click', onPlacerClick);
+    dom.adjustBar.addEventListener('click', onAdjustClick);
     dom.helpButton.addEventListener('click', toggleHelp);
     dom.help.querySelector('[data-help="tour"]').addEventListener('click', () => {
       closePanel();
       startTutorial();
     });
-    dom.tutorialInvite.addEventListener('click', onInviteClick);
+    dom.welcomePlay.addEventListener('click', onWelcomePlay);
     dom.tutorial.addEventListener('click', onTutorialClick);
     dom.gallery.addEventListener('click', onGalleryClick);
     dom.gallery.addEventListener('keydown', onGalleryKeyDown);
@@ -6129,24 +9578,25 @@
 
     // object menu
     dom.objectMenu.addEventListener('click', onObjectMenuClick);
+    dom.bubbleTrigger.addEventListener('click', onBubbleTriggerClick);
 
     // timeline
-    dom.timelineToggle.addEventListener('click', () => {
-      if (timeline.open) closeTimeline();
-      else openTimeline();
-      // the caption lines up with the timeline once it has finished opening
-      // or closing (its edges move while it morphs)
-      clearTimeout(captionTimer);
-      captionTimer = setTimeout(() => showCaption(dom.timelineToggle.dataset.name, dom.timelineToggle),
-        reducedMotion.matches ? 0 : PANEL_HIDE_DELAY);
-    });
-    dom.timelineControls.addEventListener('click', onTimelineControlClick);
-    dom.timelineAnim.addEventListener('click', onAnimControlClick);
+    dom.timelinePill.addEventListener('click', openTimeline);
+    dom.timelineCollapse.addEventListener('click', () => closeTimeline());
+    dom.timeline.addEventListener('click', onTimelineClick);
     dom.branches.addEventListener('click', onBranchesClick);
     dom.branches.addEventListener('keydown', onBranchesKeyDown);
+    dom.animate.addEventListener('click', onAnimateClick);
+    dom.animate.addEventListener('keydown', onAnimateKeyDown);
+    dom.scrim.addEventListener('click', () => { if (!anim.job) closeAnimate(); });
+    setupMomentSteps();
+    setupAnimRange();
     setupScrubber();
     // the ticks follow the strip as it widens and narrows
-    if (window.ResizeObserver) new ResizeObserver(() => drawTimelineTicks()).observe(dom.timelineScrubber);
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => drawTimelineTicks()).observe(dom.timelineScrubber);
+      new ResizeObserver(() => { drawRangeMoments(); sizePreview(); }).observe(dom.animate);
+    }
 
     // canvas properties
     dom.canvasLabel.addEventListener('click', openCanvasPanel);
@@ -6158,7 +9608,13 @@
     dom.layersList.addEventListener('pointermove', onLayerGripMove);
     dom.layersList.addEventListener('pointerup', onLayerGripUp);
     dom.layersList.addEventListener('pointercancel', onLayerGripUp);
+    dom.layersList.addEventListener('pointerdown', onLayerSwipeDown);
+    dom.layersList.addEventListener('pointermove', onLayerSwipeMove);
+    dom.layersList.addEventListener('pointerup', onLayerSwipeUp);
+    dom.layersList.addEventListener('pointercancel', onLayerSwipeUp);
+    dom.layersScroll.addEventListener('scroll', () => { if (!layerSwipe.track) closeLayerSwipe(); }, { passive: true });
     dom.ratioGroup.addEventListener('click', onRatioClick);
+    dom.erase.addEventListener('click', onEraseClick);
     dom.colorGroup.addEventListener('click', onColorClick);
     dom.colorInput.addEventListener('input', onColorInput);
     dom.colorInput.addEventListener('change', onColorChange);
@@ -6182,20 +9638,57 @@
     }, true);
     dom.pickerGrid.addEventListener('scroll', onPickerScroll, { passive: true });
     dom.pickerSearch.addEventListener('input', applyPickerSearch);
+    dom.pickerSearch.addEventListener('keydown', onPickerSearchKeyDown);
+    dom.pickerTabs.addEventListener('click', onPickerTabClick);
+    dom.pickerStrip.addEventListener('click', onPickerStripClick);
     setupPickerGrabber();
 
     // global
     document.addEventListener('keydown', onKeyDown);
+    // the last input used anywhere (not only on the canvas) decides the
+    // words of the intro and help: tap or click
+    document.addEventListener('pointerdown', (event) => noteInputType(event.pointerType), true);
     const onViewportChange = () => {
+      measureSafeArea();
+      updateKeyboardInset();
       resizeStage();
       // the grid's cells follow the screen width
       if (dom.tools.dataset.expanded === 'true') setShapeTarget({ width: expandedToolsWidth(), height: expandedToolsHeight() });
       updateToolsCover();
       if (timeline.open) drawTimelineTicks();
+      if (anim.open) {
+        sizePreview();
+        drawRangeMoments();
+      }
     };
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('orientationchange', onViewportChange);
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', onViewportChange);
+      // ios pans the visual viewport to a focused field instead of resizing
+      window.visualViewport.addEventListener('scroll', () => {
+        if (updateKeyboardInset()) requestRender();
+      });
+    }
+    measureSafeArea();
+    // a focused field stays in sight above the keyboard, inside its own
+    // panel's scrolling list (the page itself never scrolls)
+    document.addEventListener('focusin', (event) => {
+      const field = event.target;
+      if (!field.matches || !field.matches('input:not([type="color"]), textarea')) return;
+      setTimeout(() => revealField(field), 350); // after the keyboard has risen
+    });
+    // when the keyboard goes away, undo any scrolling the browser did to show
+    // the field (moji's layout is fixed; a scrolled page would misplace it)
+    document.addEventListener('focusout', () => {
+      setTimeout(() => {
+        const active = document.activeElement;
+        if (active && active.matches && active.matches('input, textarea')) return;
+        if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+      }, 300);
+    });
     // catches every change of the stage's own size, including ios toolbar changes
     if (window.ResizeObserver) new ResizeObserver(onViewportChange).observe(dom.stage);
     installGlobalGuards();
@@ -6214,8 +9707,8 @@
     setLiveState(H.latestState(project, project.activeId));
 
     setOpenPanel(null);
+    document.body.dataset.input = outlineStyle === 'box' ? 'mouse' : 'touch';
     document.body.dataset.timeline = 'closed';
-    dom.timelinePanel.inert = true;
     setMode('idle');
     setToolsExpanded(false);
     // start at rest: no morph on page load
@@ -6228,6 +9721,9 @@
     resizeStage();
     fitView();
     refreshClosedTimeline(false);
+    updateAnimationFormats();
+    detectVideoSupport();
+    if (isFirstVisit()) showWelcome();
     startLibrary();
 
     // the label's height depends on the web font; refit once it has loaded

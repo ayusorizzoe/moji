@@ -2,24 +2,42 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#D8DADC">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <meta name="theme-color" content="#171F30">
   <!-- added to the home screen, moji opens full screen like an app -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="moji">
+  <meta name="description" content="a little playground for making things with emojis. everything stays on your device.">
   <title>moji</title>
+  <!-- optional install (home screen / app): every path is relative, so moji
+       works at a domain's root or in a subfolder (for example github pages) -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/icons/icon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 
 
   <link rel="stylesheet" href="css/styles.css">
   <script src="js/emoji-data.js" defer></script>
+  <script src="js/emoji-creative.js" defer></script>
   <script src="js/history.js" defer></script>
   <script src="js/library.js" defer></script>
+  <script src="js/mp4.js" defer></script>
   <script src="js/gif.js" defer></script>
   <script src="js/main.js" defer></script>
 </head>
 <body data-mode="idle">
+  <!-- moji's few drawn symbols (0.0.6): plain lines where an emoji would be
+       hard to read on navy (➕ ↩️ ↪️). they take the text color. -->
+  <svg class="symbols" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="sym-plus" viewBox="0 0 24 24"><path d="M12 4.5v15M4.5 12h15"/></symbol>
+    <symbol id="sym-undo" viewBox="0 0 24 24"><path d="M8.5 5 4 9.5 8.5 14"/><path d="M4.5 9.5h9.25a5.75 5.75 0 0 1 0 11.5H10"/></symbol>
+    <symbol id="sym-redo" viewBox="0 0 24 24"><path d="M15.5 5 20 9.5 15.5 14"/><path d="M19.5 9.5h-9.25a5.75 5.75 0 0 0 0 11.5H14"/></symbol>
+    <symbol id="sym-draw" viewBox="0 0 24 24"><path d="M3.5 17.5c2.5-6 5.5-9 8-7.5s.5 6 3 6.5 3.5-4 6-8"/><circle cx="3.5" cy="17.5" r="0.6"/><circle cx="20.5" cy="8.5" r="0.6"/></symbol>
+    <symbol id="sym-swap" viewBox="0 0 24 24"><path d="M16 3.5 19.5 7 16 10.5"/><path d="M19 7H6.5"/><path d="M8 13.5 4.5 17 8 20.5"/><path d="M5 17h12.5"/></symbol>
+  </svg>
   <h1 class="visually-hidden">moji</h1>
 
   <!-- workspace: the gray grid surrounding the canvas -->
@@ -70,38 +88,39 @@
           <path/>
         </svg>
       </div>
-      <!-- a small toolbox: eight tools in a 4 × 2 grid beside 🎨 -->
+      <!-- a small toolbox: eight tools in a 4 × 2 grid beside 🎨 (making
+           things on the first row, the workspace on the second) -->
       <div class="tools" data-expanded="false">
         <div class="tools__row" id="tools-row" inert>
           <button class="tool-button" type="button" data-tool="add" data-name="add" aria-label="add emoji" aria-pressed="false" style="--i: 3">
-            <span class="emoji-icon" aria-hidden="true">➕</span>
+            <svg class="sym sym--tool" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>
             <span class="tool-button__label" aria-hidden="true">add</span>
           </button>
-          <button class="tool-button" type="button" data-tool="clear" data-name="delete all" aria-label="delete all emoji" style="--i: 2">
-            <span class="emoji-icon" aria-hidden="true">🧹</span>
-            <span class="tool-button__label" aria-hidden="true">delete all</span>
+          <button class="tool-button" type="button" data-tool="draw" data-name="draw" aria-label="draw with an emoji" aria-pressed="false" style="--i: 2">
+            <svg class="sym sym--tool" aria-hidden="true" focusable="false"><use href="#sym-draw"/></svg>
+            <span class="tool-button__label" aria-hidden="true">draw</span>
           </button>
           <button class="tool-button" type="button" data-tool="undo" data-name="undo" aria-label="undo" aria-disabled="true" style="--i: 1">
-            <span class="emoji-icon" aria-hidden="true">↩️</span>
+            <svg class="sym sym--tool" aria-hidden="true" focusable="false"><use href="#sym-undo"/></svg>
             <span class="tool-button__label" aria-hidden="true">undo</span>
           </button>
           <button class="tool-button" type="button" data-tool="redo" data-name="redo" aria-label="redo" aria-disabled="true" style="--i: 0">
-            <span class="emoji-icon" aria-hidden="true">↪️</span>
+            <svg class="sym sym--tool" aria-hidden="true" focusable="false"><use href="#sym-redo"/></svg>
             <span class="tool-button__label" aria-hidden="true">redo</span>
           </button>
-          <button class="tool-button" type="button" data-tool="recenter" data-name="recenter" aria-label="recenter canvas" style="--i: 4">
+          <button class="tool-button" type="button" data-tool="recenter" data-name="recenter" aria-label="recenter canvas" style="--i: 3">
             <span class="emoji-icon" aria-hidden="true">🎯</span>
             <span class="tool-button__label" aria-hidden="true">recenter</span>
           </button>
-          <button class="tool-button" type="button" data-tool="layers" data-name="layers" aria-label="layers" aria-pressed="false" aria-controls="layers" style="--i: 3">
+          <button class="tool-button" type="button" data-tool="layers" data-name="layers" aria-label="layers" aria-pressed="false" aria-controls="layers" style="--i: 2">
             <span class="emoji-icon" aria-hidden="true">🥞</span>
             <span class="tool-button__label" aria-hidden="true">layers</span>
           </button>
-          <button class="tool-button" type="button" data-tool="projects" data-name="projects" aria-label="projects" aria-haspopup="dialog" aria-controls="gallery" style="--i: 2">
+          <button class="tool-button" type="button" data-tool="projects" data-name="projects" aria-label="projects" aria-haspopup="dialog" aria-controls="gallery" style="--i: 1">
             <span class="emoji-icon" aria-hidden="true">👀</span>
             <span class="tool-button__label" aria-hidden="true">projects</span>
           </button>
-          <button class="tool-button" type="button" data-tool="export" data-name="export" aria-label="export" aria-haspopup="menu" aria-controls="export-menu" style="--i: 1">
+          <button class="tool-button" type="button" data-tool="export" data-name="export" aria-label="export" aria-haspopup="menu" aria-controls="export-menu" style="--i: 0">
             <span class="emoji-icon" aria-hidden="true">💌</span>
             <span class="tool-button__label" aria-hidden="true">export</span>
           </button>
@@ -114,79 +133,93 @@
           <span class="emoji-icon" aria-hidden="true">🎨</span>
         </button>
       </div>
-      <!-- the button inside the tab to the left of ➕ while placing (the current emoji) -->
-      <div class="tools-drop" hidden>
-        <button class="tool-button tools-drop__button" type="button" data-action="drop">
-          <span class="emoji-icon" aria-hidden="true"></span>
+    </div>
+
+    <!-- adjusting (0.0.6): a drawing, a repeat or a reflection waiting to be
+         kept. built by js: a title with a small scene, a few plain
+         controls (live preview), then cancel and keep it -->
+    <div class="control-bar control-bar--adjust" hidden>
+      <section class="glass adjust" role="dialog" aria-labelledby="adjust-title">
+        <header class="adjust__head">
+          <span class="adjust__art" aria-hidden="true"></span>
+          <h2 class="adjust__title" id="adjust-title"></h2>
+        </header>
+        <p class="adjust__hint"></p>
+        <div class="adjust__controls"></div>
+        <div class="adjust__actions">
+          <button class="adjust__cancel" type="button" data-adjust="cancel">cancel</button>
+          <button class="adjust__keep" type="button" data-adjust="keep">keep it</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- placing (0.0.6): while an emoji is being placed, a small bar above
+         the timeline shows it. the emoji switches between place & move and
+         place anywhere (drawing: drawing and selecting), change opens the
+         picker, done finishes -->
+    <div class="control-bar control-bar--placer" hidden>
+      <div class="glass placer" role="toolbar" aria-label="placing" data-state="placing">
+        <button class="placer__toggle" type="button" data-placer="toggle" aria-label="place emoji" aria-pressed="true">
+          <span class="placer__emoji emoji-icon" aria-hidden="true"></span>
+          <span class="placer__state" aria-hidden="true">placing</span>
         </button>
+        <button class="placer__change" type="button" data-placer="change" aria-label="change emoji">
+          <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-swap"/></svg>
+          <span aria-hidden="true">change</span>
+        </button>
+        <button class="placer__done" type="button" data-placer="done">done</button>
       </div>
     </div>
 
-    <!-- timeline: always shows the active branch's history as you work;
-         dragging the bar or tapping ⏳ opens it -->
+    <!-- timeline (0.0.6): a small "⏳ timeline" pill while you create; it
+         opens into a sheet for exploring moments, playing them back, and
+         reaching 🌿 branches and 🎞️ animate. exploring never edits. -->
     <div class="control-bar control-bar--timeline">
-      <div class="glass timeline" data-open="false">
-        <div class="timeline__panel" id="timeline-panel">
-          <p class="timeline__status" aria-live="polite"></p>
-          <span class="timeline__rail-space" aria-hidden="true"></span>
-          <div class="timeline__controls">
-            <button class="tool-button" type="button" data-timeline="play" data-name="play" aria-label="play">
-              <span class="emoji-icon" aria-hidden="true">▶️</span>
-            </button>
-            <button class="timeline__speed" type="button" data-timeline="speed" data-name="playback speed"
-                    aria-label="playback speed">1×</button>
-            <span class="timeline__spacer"></span>
-            <button class="tool-button" type="button" data-timeline="branch" data-name="start from here"
-                    aria-label="start a branch from here" hidden>
-              <span class="emoji-icon" aria-hidden="true">🌱</span>
-            </button>
-            <button class="tool-button" type="button" data-timeline="branches" data-name="view branches"
-                    aria-label="view branches">
-              <span class="emoji-icon" aria-hidden="true">🌿</span>
-            </button>
-            <button class="tool-button" type="button" data-timeline="animate" data-name="animation (gif)"
-                    aria-label="make an animation (gif) from part of the timeline">
-              <span class="emoji-icon" aria-hidden="true">🎞️</span>
-            </button>
-            <button class="timeline__speed timeline__reset" type="button" data-timeline="reset"
-                    data-name="reset everything" aria-label="reset everything">reset</button>
-          </div>
-          <!-- 🎞️ animation: shown instead of the controls above while choosing a range -->
-          <div class="timeline__anim" hidden>
-            <button class="tool-button" type="button" data-anim="play" data-name="preview" aria-label="preview the animation">
-              <span class="emoji-icon" aria-hidden="true">▶️</span>
-            </button>
-            <button class="timeline__speed" type="button" data-anim="speed" data-name="animation speed" aria-label="animation speed">1×</button>
-            <button class="timeline__speed" type="button" data-anim="loop" data-name="loops forever" aria-label="repeat: loop continuously (tap to play once)" aria-pressed="true">🔁 loop</button>
-            <span class="timeline__spacer"></span>
-            <button class="timeline__speed timeline__export" type="button" data-anim="export" data-name="make gif" aria-label="make gif">make gif</button>
-            <button class="tool-button" type="button" data-anim="share" data-name="save to photos (share)" aria-label="save to photos: opens the share sheet" hidden>
-              <span class="emoji-icon" aria-hidden="true">📱</span>
-            </button>
-            <button class="tool-button" type="button" data-anim="download" data-name="download" aria-label="download the gif" hidden>
-              <span class="emoji-icon" aria-hidden="true">⬇️</span>
-            </button>
-            <button class="tool-button timeline__done" type="button" data-anim="done" data-name="done" aria-label="leave animation">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-        <div class="timeline__scrubber" role="slider" tabindex="0" aria-label="history position"
+      <button class="glass timeline-pill" type="button" aria-expanded="false" aria-controls="timeline">
+        <span class="emoji-icon" aria-hidden="true">⏳</span>
+        <span class="timeline-pill__label">timeline</span>
+        <svg class="icon timeline-pill__chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="7 14 12 9 17 14"/></svg>
+      </button>
+      <section class="glass timeline" id="timeline" aria-labelledby="timeline-title" data-open="false" hidden>
+        <header class="timeline__head">
+          <h2 class="timeline__title" id="timeline-title"><span aria-hidden="true">⏳</span> timeline</h2>
+          <span class="timeline__branch"></span>
+          <button class="timeline__collapse" type="button" aria-label="close the timeline">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="7 10 12 15 17 10"/></svg>
+          </button>
+        </header>
+        <p class="timeline__moment" aria-live="polite"></p>
+        <div class="timeline__scrubber" role="slider" tabindex="0" aria-label="moment"
              aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-          <div class="timeline__range" aria-hidden="true"></div>
           <canvas class="timeline__ticks" aria-hidden="true"></canvas>
-          <div class="timeline__handle" data-handle="start" aria-hidden="true"></div>
-          <div class="timeline__handle" data-handle="end" aria-hidden="true"></div>
           <div class="timeline__fill" aria-hidden="true"></div>
           <div class="timeline__knob" aria-hidden="true"></div>
         </div>
-        <button class="timeline__toggle" type="button" data-name="timeline" aria-label="timeline"
-                aria-expanded="false" aria-controls="timeline-panel">
-          <span class="emoji-icon" aria-hidden="true">⏳</span>
-        </button>
-      </div>
+        <div class="timeline__transport">
+          <button class="timeline__step" type="button" data-timeline="prev" aria-label="previous moment">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
+          </button>
+          <button class="timeline__play" type="button" data-timeline="play" aria-label="play">
+            <svg class="timeline__play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="is-play" d="M8 5.5v13l11-6.5z"/><path class="is-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+          </button>
+          <button class="timeline__step" type="button" data-timeline="next" aria-label="next moment">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
+          </button>
+        </div>
+        <div class="timeline__info">
+          <span class="timeline__count"></span>
+          <div class="choices timeline__speeds" role="radiogroup" aria-label="playback speed">
+            <button type="button" role="radio" data-speed="0">0.5×</button>
+            <button type="button" role="radio" data-speed="1">1×</button>
+            <button type="button" role="radio" data-speed="2">2×</button>
+            <button type="button" role="radio" data-speed="3">4×</button>
+          </div>
+        </div>
+        <div class="timeline__actions">
+          <button class="timeline__action" type="button" data-timeline="branches"><span aria-hidden="true">🌿</span> branches</button>
+          <button class="timeline__action" type="button" data-timeline="animate"><span aria-hidden="true">🎞️</span> animate</button>
+        </div>
+      </section>
     </div>
 
     <!-- caption: briefly names the button that was tapped, next to it -->
@@ -199,64 +232,17 @@
 
   </div>
 
-  <!-- object menu: actions for the selected emoji (opens by tapping the selected emoji again) -->
-  <div class="glass panel object-menu" role="menu" aria-label="emoji actions" hidden>
-    <div class="object-menu__row">
-      <button class="menu-button" type="button" role="menuitem" data-menu="duplicate" data-name="duplicate" aria-label="duplicate">
-        <span class="menu-button__icon" aria-hidden="true">👯</span>
-        <span class="menu-button__label" aria-hidden="true">duplicate</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="mirror" data-name="mirror" aria-label="mirror">
-        <span class="menu-button__icon" aria-hidden="true">🪞</span>
-        <span class="menu-button__label" aria-hidden="true">mirror</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="group" data-name="group" aria-label="group">
-        <span class="menu-button__icon" aria-hidden="true">🫂</span>
-        <span class="menu-button__label" aria-hidden="true">group</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="ungroup" data-name="ungroup" aria-label="ungroup">
-        <span class="menu-button__icon" aria-hidden="true">✂️</span>
-        <span class="menu-button__label" aria-hidden="true">ungroup</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="delete" data-name="delete" aria-label="delete">
-        <span class="menu-button__icon" aria-hidden="true">🗑️</span>
-        <span class="menu-button__label" aria-hidden="true">delete</span>
-      </button>
-    </div>
-    <div class="object-menu__row">
-      <button class="menu-button" type="button" role="menuitem" data-menu="front" data-name="bring to front" aria-label="bring to front">
-        <span class="menu-button__icon" aria-hidden="true">⏫</span>
-        <span class="menu-button__label" aria-hidden="true">to front</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="forward" data-name="bring forward" aria-label="bring forward">
-        <span class="menu-button__icon" aria-hidden="true">🔼</span>
-        <span class="menu-button__label" aria-hidden="true">forward</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="backward" data-name="send backward" aria-label="send backward">
-        <span class="menu-button__icon" aria-hidden="true">🔽</span>
-        <span class="menu-button__label" aria-hidden="true">backward</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="back" data-name="send to back" aria-label="send to back">
-        <span class="menu-button__icon" aria-hidden="true">⏬</span>
-        <span class="menu-button__label" aria-hidden="true">to back</span>
-      </button>
-    </div>
-    <!-- mirror: shown in place of the rows above, in the same card -->
-    <div class="object-menu__row object-menu__row--mirror" hidden>
-      <button class="menu-button" type="button" role="menuitem" data-menu="mirror-back" data-name="done" aria-label="done mirroring">
-        <span class="menu-button__icon menu-button__icon--back" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" focusable="false"><polyline points="6 12.5 10 16.5 18 8"/></svg></span>
-        <span class="menu-button__label" aria-hidden="true">done</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="mirror-x" data-name="mirror horizontally" aria-label="mirror horizontally">
-        <span class="menu-button__icon" aria-hidden="true">↔️</span>
-        <span class="menu-button__label" aria-hidden="true">horizontal</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-menu="mirror-y" data-name="mirror vertically" aria-label="mirror vertically">
-        <span class="menu-button__icon" aria-hidden="true">↕️</span>
-        <span class="menu-button__label" aria-hidden="true">vertical</span>
-      </button>
-    </div>
+  <!-- the speech bubble (0.0.6): actions for the selected emoji or group,
+       built by js. it opens beside the selection, its small pointer toward
+       it, from the bubble button at the selection's corner or by tapping
+       the selection again. related actions replace its contents (‹ back) -->
+  <div class="glass panel bubble" role="menu" aria-label="emoji actions" hidden>
+    <span class="bubble__tail" aria-hidden="true"></span>
+    <div class="bubble__body"></div>
   </div>
+  <button class="glass bubble-trigger" type="button" data-name="emoji actions" aria-label="emoji actions" aria-expanded="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5.5h14a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-7l-4.5 3.5v-3.5H5A2.5 2.5 0 0 1 2.5 15V8A2.5 2.5 0 0 1 5 5.5z"/><circle class="dot" cx="8" cy="11.5" r="1.1"/><circle class="dot" cx="12" cy="11.5" r="1.1"/><circle class="dot" cx="16" cy="11.5" r="1.1"/></svg>
+  </button>
   </div>
 
   <!-- layers: every emoji and group in stacking order (frontmost first).
@@ -277,39 +263,168 @@
     </div>
   </section>
 
-  <!-- branches: switch, rename, delete (from 🌿 in the timeline) -->
-  <section class="glass panel branches" aria-label="branches" hidden>
-    <header class="branches__header">
-      <h2 class="branches__title">branches</h2>
-      <span class="branches__count"></span>
+  <!-- 🌿 branch your ideas (0.0.6): grow a branch from the moment being
+       explored; switch, rename or delete branches. thumbnails show each
+       branch's latest artwork. -->
+  <section class="glass panel branches" role="dialog" aria-labelledby="branches-title" hidden>
+    <header class="sheet-head">
+      <h2 class="sheet-head__title" id="branches-title"><span aria-hidden="true">🌿</span> branch your ideas!</h2>
+      <button class="sheet-head__close" type="button" data-branch-action="close" aria-label="close branches">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg>
+      </button>
     </header>
-    <ul class="branches__list"></ul>
+    <div class="branches__body">
+      <p class="branches__intro">take your creation in a different direction without losing what you've already made. you can always come back to where you left off.</p>
+      <button class="branches__grow" type="button" data-branch-action="grow">
+        <canvas class="branch-thumb branches__grow-thumb" aria-hidden="true"></canvas>
+        <span class="branches__grow-text">
+          <span class="branches__grow-title"><span aria-hidden="true">🌱</span> grow a new branch</span>
+          <span class="branches__grow-note">start something different from this moment.</span>
+          <span class="branches__grow-from"></span>
+        </span>
+      </button>
+      <p class="branches__limit" hidden></p>
+      <div class="branches__list-head">
+        <h3 class="branches__subtitle">your branches</h3>
+        <span class="branches__count"></span>
+      </div>
+      <ul class="branches__list"></ul>
+    </div>
   </section>
 
-  <!-- 💌 export: a still image, an animated gif, or the editable project -->
-  <div class="glass panel export-menu" id="export-menu" role="menu" aria-label="export" hidden>
-    <div class="object-menu__row">
-      <button class="menu-button" type="button" role="menuitem" data-export="png" data-name="png, still image" aria-label="png, a still image">
-        <span class="menu-button__icon" aria-hidden="true">🖼️</span>
-        <span class="menu-button__label" aria-hidden="true">png</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-export="gif" data-name="gif, animated" aria-label="gif, an animation from the timeline">
-        <span class="menu-button__icon" aria-hidden="true">🎞️</span>
-        <span class="menu-button__label" aria-hidden="true">gif</span>
-      </button>
-      <button class="menu-button" type="button" role="menuitem" data-export="moji" data-name=".moji, editable project" aria-label=".moji, the editable project">
-        <span class="menu-button__icon" aria-hidden="true">📄</span>
-        <span class="menu-button__label" aria-hidden="true">.moji</span>
-      </button>
-    </div>
+  <!-- 💌 take your creation with you (0.0.6): what to take away, then its format -->
+  <div class="glass panel export-menu" id="export-menu" role="menu" aria-labelledby="export-title" hidden>
+    <h2 class="export-menu__title" id="export-title"><span aria-hidden="true">💌</span> take your creation with you</h2>
+    <button class="export-option" type="button" role="menuitem" data-export="png">
+      <span class="export-option__icon" aria-hidden="true">🖼️</span>
+      <span class="export-option__text">
+        <span class="export-option__name">image</span>
+        <span class="export-option__note">a still of your creation</span>
+      </span>
+      <span class="export-option__format">PNG</span>
+    </button>
+    <button class="export-option" type="button" role="menuitem" data-export="animation">
+      <span class="export-option__icon" aria-hidden="true">🎞️</span>
+      <span class="export-option__text">
+        <span class="export-option__name">animation</span>
+        <span class="export-option__note">bring your creation to life</span>
+      </span>
+      <span class="export-option__format" data-formats>GIF</span>
+    </button>
+    <button class="export-option" type="button" role="menuitem" data-export="moji">
+      <span class="export-option__icon" aria-hidden="true">📦</span>
+      <span class="export-option__text">
+        <span class="export-option__name">editable project</span>
+        <span class="export-option__note">keep creating another time</span>
+      </span>
+      <span class="export-option__format">.moji</span>
+    </button>
   </div>
+
+  <!-- 🎞️ bring your creation to life (0.0.6): one place for animations,
+       from 🎞️ animate in the timeline and 🎞️ animation in 💌. a preview,
+       the moments, the speed, the format, then export. -->
+  <div class="scrim" hidden></div>
+  <section class="glass panel animate" role="dialog" aria-labelledby="animate-title" hidden>
+    <header class="sheet-head">
+      <h2 class="sheet-head__title" id="animate-title"><span aria-hidden="true">🎞️</span> bring your creation to life</h2>
+      <button class="sheet-head__close" type="button" data-animate="close" aria-label="close the animation">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg>
+      </button>
+    </header>
+    <div class="animate__body">
+      <div class="animate__preview">
+        <div class="animate__stage">
+          <canvas class="animate__canvas" role="img" aria-label="animation preview"></canvas>
+        </div>
+        <div class="animate__playbar">
+          <button class="timeline__play animate__play" type="button" data-animate="play" aria-label="play the preview">
+            <svg class="timeline__play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="is-play" d="M8 5.5v13l11-6.5z"/><path class="is-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+          </button>
+          <div class="animate__progress" aria-hidden="true"><span></span></div>
+          <span class="animate__time"></span>
+        </div>
+      </div>
+
+      <div class="animate__settings">
+      <h3 class="animate__heading">choose your moments</h3>
+      <div class="anim-range">
+        <canvas class="anim-range__ticks" aria-hidden="true"></canvas>
+        <div class="anim-range__band" aria-hidden="true"></div>
+        <button class="anim-range__handle" type="button" role="slider" data-handle="start" aria-label="first moment"></button>
+        <button class="anim-range__handle" type="button" role="slider" data-handle="end" aria-label="last moment"></button>
+      </div>
+      <div class="animate__ends">
+        <p class="animate__end"><span class="animate__end-label">starts</span><span class="animate__end-text" data-end="start"></span></p>
+        <p class="animate__end"><span class="animate__end-label">ends</span><span class="animate__end-text" data-end="end"></span></p>
+      </div>
+      <p class="animate__note" data-note="range" hidden></p>
+
+      <h3 class="animate__heading">speed</h3>
+      <div class="animate__row">
+        <div class="choices animate__speeds" role="radiogroup" aria-label="animation speed">
+          <button type="button" role="radio" data-anim-speed="0">0.5×</button>
+          <button type="button" role="radio" data-anim-speed="1">1×</button>
+          <button type="button" role="radio" data-anim-speed="2">2×</button>
+        </div>
+        <span class="animate__duration"></span>
+      </div>
+
+      <h3 class="animate__heading">take your animation with you</h3>
+      <div class="animate__formats" role="radiogroup" aria-label="format">
+        <button class="format-card" type="button" role="radio" data-format="mp4">
+          <span class="format-card__name">video · MP4</span>
+          <span class="format-card__note">smooth, high-quality animation</span>
+          <span class="format-card__detail"></span>
+        </button>
+        <button class="format-card" type="button" role="radio" data-format="gif">
+          <span class="format-card__name">animated GIF</span>
+          <span class="format-card__note">little animations that can loop</span>
+          <span class="format-card__detail"></span>
+        </button>
+      </div>
+      <div class="animate__options" data-for="gif">
+        <div class="choices animate__loop" role="radiogroup" aria-label="when it ends">
+          <button type="button" role="radio" data-loop="true">🔁 repeats forever</button>
+          <button type="button" role="radio" data-loop="false">➡️ plays once</button>
+        </div>
+        <p class="animate__hint">gifs use up to 256 colors and a smaller size (480px). transparent areas stay clear, with hard edges instead of soft ones.</p>
+      </div>
+      <div class="animate__options" data-for="mp4">
+        <div class="animate__videobg" hidden>
+          <p class="animate__hint">videos can't be transparent. pick the background your video uses (your artwork stays as it is):</p>
+          <div class="animate__swatches" role="radiogroup" aria-label="video background">
+            <button class="swatch" type="button" role="radio" data-videobg="#000000" style="--swatch: #000000" aria-label="black"></button>
+            <button class="swatch" type="button" role="radio" data-videobg="#FFFFFF" style="--swatch: #FFFFFF" aria-label="white"></button>
+            <button class="swatch" type="button" role="radio" data-videobg="#171F30" style="--swatch: #171F30" aria-label="midnight blue"></button>
+            <button class="swatch" type="button" role="radio" data-videobg="#8BCDF2" style="--swatch: #8BCDF2" aria-label="jellyfish blue"></button>
+          </div>
+        </div>
+        <p class="animate__hint">most video players play it once; some repeat it. the preview repeats so you can watch it again.</p>
+      </div>
+
+      <div class="animate__export">
+        <button class="animate__go" type="button" data-animate="export"><span aria-hidden="true">💌</span> <span class="animate__go-label">export animation</span></button>
+        <div class="animate__job" hidden>
+          <div class="animate__bar" role="progressbar" aria-label="export progress" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+          <button class="animate__cancel" type="button" data-animate="cancel">cancel</button>
+        </div>
+        <div class="animate__result" hidden>
+          <button class="animate__share" type="button" data-animate="share"><span aria-hidden="true">📱</span> share</button>
+          <button class="animate__download" type="button" data-animate="download"><span aria-hidden="true">⬇️</span> download</button>
+        </div>
+        <p class="animate__status" aria-live="polite"></p>
+      </div>
+      </div>
+    </div>
+  </section>
 
   <!-- projects: every artwork saved on this device -->
   <section class="glass panel gallery" id="gallery" role="dialog" aria-labelledby="gallery-title" hidden>
     <header class="gallery__header">
       <h2 class="gallery__title" id="gallery-title">projects</h2>
       <button class="gallery__new" type="button" data-gallery="new" aria-label="new project">
-        <span aria-hidden="true">➕</span> new
+        <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg> new
       </button>
       <label class="gallery__import" aria-label="import a .moji backup">
         <span aria-hidden="true">📥</span> import
@@ -332,7 +447,7 @@
   <!-- help: a short guide to moji (opens from ❓; changes nothing) -->
   <section class="glass panel help" id="help" role="dialog" aria-labelledby="help-title" hidden>
     <header class="help__header">
-      <h2 class="help__title" id="help-title">how moji works</h2>
+      <h2 class="help__title" id="help-title">quick help</h2>
       <button class="layers__close help__close" type="button" aria-label="close help">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/>
@@ -340,68 +455,84 @@
       </button>
     </header>
     <div class="help__body">
-      <p class="help__welcome">tap 🎨 then ➕ to add your first emoji</p>
+      <!-- a quick reference: one line per topic, details on demand (one
+           open at a time). .only-touch / .only-mouse follow the input in
+           use (body[data-input]); the full guide is in README.md -->
+      <p class="help__welcome"><span class="only-touch">tap</span><span class="only-mouse">click</span> 🎨 then <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg> to add your first emoji</p>
       <button class="help__tour" type="button" data-help="tour">✨ show me around</button>
-      <section class="help__section">
-        <h3><span aria-hidden="true">➕</span> add</h3>
-        <p>🎨 → ➕, pick an emoji, tap the canvas. ➕ again places another of the same; tap the emoji in the tab left of ➕ to change it. double-tap empty space to add one right there.</p>
-        <p>in the picker, hold an emoji (or right-click it) for ⭐ favorites. 🕘 recently used fills up as you place.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">✋</span> select and edit</h3>
-        <p class="help__demo" aria-hidden="true"><span>👆</span><span>🙂</span><span class="help__arrow">→</span><span class="help__selected">🙂</span></p>
-        <p>tap to select; tap the same spot again to reach an emoji underneath. drag to move; pinch or turn with two fingers to resize and rotate (with a mouse, the corner and top dots).</p>
-        <p>several at once: rest a finger on empty space and tap others (shift-click with a mouse).</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">💬</span> actions</h3>
-        <p>tap a selected emoji again for its menu (only what applies shows):</p>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg></span><span class="help__name">add and edit</span><span class="help__gist">place, move, resize, rotate</span></summary>
+        <p class="only-touch">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then tap empty space as many times as you like: each tap places one more, ready to drag, pinch or twist. tap an emoji to select it, or just drag it.</p>
+        <p class="only-mouse">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then click empty space as many times as you like: each click places one more, ready to drag or resize. click an emoji to select it, or just drag it.</p>
+        <p>the bar above the timeline shows the emoji you’re placing. tap it to switch between place &amp; move and place anywhere (every tap places, even on top of other emoji); change picks another emoji; done finishes<span class="only-mouse"> (or esc)</span>.</p>
+        <p>the emoji library: explore little collections and 🎲 lucky draw (a fresh mix of 8 every day; 🎲 shuffle for another), browse by color or all of them, or keep ⭐ favorites and 🕘 recently used close.</p>
+        <p class="only-touch">drag to move; pinch to resize, twist to rotate. double-tap empty space to add another right there.</p>
+        <p class="only-mouse">drag to move; drag the corner dot to resize and the top dot to rotate. double-click empty space to add another right there.</p>
+        <p>emoji on top of each other: <span class="only-touch">tap</span><span class="only-mouse">click</span> the same spot again to select the next one down (nothing moves). in the emoji library, hold (or right-click) an emoji for ⭐ favorites. desktop: ⌘Z / ctrl+z undoes, ⇧⌘Z / ctrl+y redoes.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-draw"/></svg></span><span class="help__name">draw</span><span class="help__gist">a line of emoji, any shape</span></summary>
+        <p>🎨 → draw, pick an emoji (the next time it remembers), then draw on the canvas<span class="only-touch"> with a finger</span><span class="only-mouse"> by dragging</span>, over other emoji too. let go to see the emoji spread along your line.</p>
+        <p>hold still at the end of a stroke to tidy it: a wobbly line, circle, oval, triangle or rectangle straightens out (the line turns blue). anything else keeps its own shape.</p>
+        <p>then choose how many, and whether they stay upright or follow the path. keep it adds them as one group (one undo); cancel leaves the artwork as it was. two fingers still zoom and pan.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">💬</span><span class="help__name">emoji menu</span><span class="help__gist">the bubble beside a selection</span></summary>
+        <p><span class="only-touch">tap</span><span class="only-mouse">click</span> a selected emoji again, or the small 💬 button at its corner (it’s always there, even when other emoji cover it).</p>
         <ul class="help__keys">
-          <li><span aria-hidden="true">👯</span> duplicate · <span aria-hidden="true">🪞</span> mirror · <span aria-hidden="true">🗑️</span> delete</li>
-          <li><span aria-hidden="true">🫂</span> group · <span aria-hidden="true">✂️</span> ungroup</li>
-          <li><span aria-hidden="true">⏫</span> to front · <span aria-hidden="true">🔼</span> forward · <span aria-hidden="true">🔽</span> backward · <span aria-hidden="true">⏬</span> to back</li>
+          <li>duplicate · mirror · delete · group · ungroup</li>
+          <li>make a reflection: a mirrored copy beside it, or above or below; drag the dotted line to move it</li>
+          <li>repeat: copies in a line, a grid or around a point; drag the blue dot to stretch or turn them</li>
+          <li>arrange: forward, backward, front, back. with two or more selected, line up their edges or middles; with three or more, space them evenly</li>
         </ul>
-        <p>🧹 in 🎨 deletes every emoji at once; ↩️ undo brings them back.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">🥞</span> layers</h3>
-        <p>everything you placed, front to back. the eye hides an emoji, the lock protects it. drag ≡ to restack or move in and out of groups.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">🖐️</span> canvas</h3>
-        <p>pinch or scroll to zoom, two fingers or drag to look around; 🎯 brings it back. the canvas label sets size, shape and background. the checkerboard means transparent and never shows in exports.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">⏳</span> your creative moments</h3>
-        <p>every change leaves a little moment behind. move through them to see how your artwork came together: drag along the strip, or ▶️ to replay. looking back never erases your current artwork. ↩️ ↪️ are for quick fixes.</p>
-        <p>branches are alternate directions within an artwork's timeline: 🌱 starts one from an earlier moment, 🌿 lists them (up to five). reset erases everything, after asking.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">🎞️</span> animation</h3>
-        <p>choose a stretch of your timeline, play it back, and turn it into a gif.</p>
-        <p>🎞️ in ⏳ (or gif in 💌), drag the two handles around the moments you want, ▶️ to preview, then make gif. 📱 opens the share sheet (save image puts it in photos); ⬇️ downloads.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">💌</span> export</h3>
-        <p>🖼️ png, a still image · 🎞️ gif, an animation · 📄 .moji, the editable project.</p>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">👀</span> projects, branches, files</h3>
-        <ul class="help__keys">
-          <li>projects: separate artworks saved locally in your browser (👀 in 🎨; select there to delete several at once).</li>
-          <li>branches: alternate directions within an artwork's timeline (🌱 🌿 in ⏳).</li>
-          <li>.moji files: editable copies of projects that you can export (💌) and import (👀).</li>
+        <p class="only-touch">several at once: rest a finger on empty space and tap others.</p>
+        <p class="only-mouse">several at once: shift-click others.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">🥞</span><span class="help__name">layers</span><span class="help__gist">everything, front to back</span></summary>
+        <p>the eye hides an emoji, the lock protects it. drag ≡ to restack or move in and out of groups. swipe a row to the left to delete it (undo brings it back).</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">⏳</span><span class="help__name">timeline and branches</span><span class="help__gist">every change kept</span></summary>
+        <p>tap ⏳ timeline and slide, step or play through your moments to see how the artwork came together. looking back never changes it; close the timeline and you’re back where you were. <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-undo"/></svg> <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-redo"/></svg> are for quick fixes.</p>
+        <p>🌿 branches: stop at any moment and 🌱 grow a new branch to try something different from there. your other branches stay just as they were (up to five).</p>
+        <p>🎞️ animate: choose your first and last moments, a speed, and video (mp4) or gif.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">👀</span><span class="help__name">projects</span><span class="help__gist">separate artworks on this device</span></summary>
+        <p>👀 in 🎨 lists them: open, rename, or select several to delete. import brings in a .moji file.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">💌</span><span class="help__name">export</span><span class="help__gist">image, animation or project</span></summary>
+        <p>🖼️ image: a png still · 🎞️ animation: a video (mp4) or gif made from your moments · 📦 editable project: a .moji file to keep creating another time.</p>
+        <p>everything is made on this device; nothing is uploaded. videos can’t be transparent, so a transparent canvas gets a background you pick (your artwork stays as it is). some browsers can only make gifs.</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">🖐️</span><span class="help__name">canvas</span><span class="help__gist">zoom, size, background</span></summary>
+        <p>pinch or scroll to zoom, drag empty space to look around; 🎯 brings it back. the canvas label sets size, shape and background (the checkerboard means transparent).</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">📲</span><span class="help__name">home screen</span><span class="help__gist">optional, works offline</span></summary>
+        <p class="only-standalone">you’re using moji from your home screen.</p>
+        <p class="only-browser">moji works right here in the browser. to open it like an app instead:</p>
+        <ul class="help__keys only-browser">
+          <li>iphone, ipad: share → add to home screen (safari; recent chrome and firefox too)</li>
+          <li>android: chrome’s ⋮ menu → add to home screen or install app</li>
+          <li>computer: chrome or edge’s install icon in the address bar; safari: file → add to dock</li>
         </ul>
-      </section>
-      <section class="help__section">
-        <h3><span aria-hidden="true">🔒</span> your art</h3>
-        <p>your art belongs to you. projects stay on your device: no accounts, no tracking, no uploads. it only leaves moji when you export or share it.</p>
-        <p>clearing your browser's website data may erase saved projects, so export a .moji copy of anything you want to keep.</p>
-      </section>
-      <section class="help__section help__section--keys">
-        <h3><span aria-hidden="true">⌨️</span> keyboard</h3>
+        <p>once it has opened, moji also works offline.</p>
+        <p>on iphone and ipad, the home screen moji keeps its own projects, apart from the browser’s. to move an artwork across, export it (💌 → 📦 editable project) and import it there (👀 → import).</p>
+      </details>
+      <details class="help__section" name="help">
+        <summary><span class="help__icon" aria-hidden="true">🔒</span><span class="help__name">your art</span><span class="help__gist">stays on this device</span></summary>
+        <p>no accounts, no tracking, no uploads. your art only leaves moji when you export or share it.</p>
+        <p>clearing your browser's website data may erase projects, so keep a .moji copy of anything you love.</p>
+        <p>🧹 delete all emoji (in the canvas label) asks first and clears the canvas (<svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-undo"/></svg> undo brings them back). 🗑️ erase emoji, timeline and branches starts the project over and can’t be undone, and neither can deleting a project in 👀.</p>
+      </details>
+      <details class="help__section only-mouse" name="help">
+        <summary><span class="help__icon" aria-hidden="true">⌨️</span><span class="help__name">keyboard</span><span class="help__gist">copy, paste, duplicate</span></summary>
         <p><kbd>⌘C</kbd> copy · <kbd>⌘V</kbd> paste · <kbd>⌘D</kbd> duplicate · <kbd>⌫</kbd> delete · <kbd>esc</kbd> deselect (ctrl on windows)</p>
-      </section>
+      </details>
     </div>
   </section>
 
@@ -446,25 +577,73 @@
       </label>
       <button class="apply-button" type="submit">apply</button>
     </form>
-  </div>
-
-  <!-- first visit: a small, optional invitation to a short tour -->
-  <div class="glass tutorial-invite" role="dialog" aria-labelledby="invite-title" hidden>
-    <p class="tutorial-invite__title" id="invite-title">new here? ✨</p>
-    <div class="tutorial-invite__actions">
-      <button class="tutorial-button tutorial-button--primary" type="button" data-invite="start">show me around</button>
-      <button class="tutorial-button" type="button" data-invite="skip">just start</button>
+    <!-- deleting, kept apart from everyday tools. the two differ in what
+         they remove and whether undo can bring it back; each asks first -->
+    <div class="erase" role="group" aria-label="delete and start over">
+      <button class="erase__option" type="button" data-erase="artwork">
+        <span class="erase__icon" aria-hidden="true">🧹</span>
+        <span class="erase__text">
+          <span class="erase__name">delete all emoji</span>
+          <span class="erase__note">clears the canvas · undo brings them back</span>
+        </span>
+      </button>
+      <button class="erase__option" type="button" data-erase="everything">
+        <span class="erase__icon" aria-hidden="true">🗑️</span>
+        <span class="erase__text">
+          <span class="erase__name">erase emoji, timeline and branches</span>
+          <span class="erase__note">start this project over · can’t be undone</span>
+        </span>
+      </button>
+      <div class="erase__confirm" role="alertdialog" aria-labelledby="erase-title" aria-describedby="erase-details" hidden>
+        <p class="erase__title" id="erase-title"></p>
+        <div class="erase__details" id="erase-details"></div>
+        <div class="erase__buttons">
+          <button class="erase__cancel" type="button" data-erase="cancel"></button>
+          <button class="erase__go" type="button" data-erase="confirm"></button>
+        </div>
+      </div>
     </div>
   </div>
 
-  <!-- the tour's prompt: one short instruction next to what it is about -->
-  <div class="glass tutorial" role="dialog" aria-label="tour" aria-describedby="tutorial-text" hidden>
+  <!-- first visit only: what moji is, before any tools. it asks for
+       nothing; "let’s play" opens the real canvas and the short intro -->
+  <section class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title"
+           aria-describedby="welcome-intro" hidden>
+    <div class="welcome__inner">
+      <h2 class="welcome__wordmark" id="welcome-title">moji</h2>
+      <!-- the composition: plain emoji, each placed with css variables
+           (--x and --y: center, as % of the box; --s: size; --r: rotation;
+           --z: stacking). interface only, never part of an artwork. to show
+           an artwork made in moji instead, replace this div's contents with
+           an <img> of its png export (kept local, e.g. assets/welcome.png) -->
+      <div class="welcome__art" aria-hidden="true">
+        <span style="--x: 20%; --y: 24%; --s: 0.85; --r: -6deg; --z: 1; --d: -1.2s">🫧</span>
+        <span style="--x: 64%; --y: 33%; --s: 1.45; --r: 14deg; --z: 2; --d: -2.6s">🪩</span>
+        <span style="--x: 42%; --y: 52%; --s: 2.15; --r: -9deg; --z: 3; --d: 0s">🪼</span>
+        <span style="--x: 24%; --y: 72%; --s: 1.1; --r: -18deg; --z: 4; --d: -3.4s">🌸</span>
+        <span style="--x: 67%; --y: 68%; --s: 1.2; --r: 16deg; --z: 4; --d: -1.8s">🦋</span>
+        <span style="--x: 53%; --y: 13%; --s: 0.7; --r: 12deg; --z: 5; --d: -0.6s">✨</span>
+        <span style="--x: 88%; --y: 50%; --s: 0.5; --r: 0deg; --z: 1; --d: -2.2s">🫧</span>
+      </div>
+      <div class="welcome__intro" id="welcome-intro">
+        <p class="welcome__lead">a little playground for making things with emojis.</p>
+        <p class="welcome__sub">arrange them, play with them, and see what happens.</p>
+      </div>
+      <button class="welcome__play" type="button">let’s play</button>
+      <p class="welcome__privacy">free to explore. everything stays on your device.</p>
+    </div>
+  </section>
+
+  <!-- the intro's prompt: one short instruction next to what it is about -->
+  <div class="glass tutorial" role="dialog" aria-label="intro" aria-describedby="tutorial-text" hidden>
     <span class="tutorial__step" aria-hidden="true"></span>
-    <p class="tutorial__text" id="tutorial-text" aria-live="polite"></p>
+    <div aria-live="polite" id="tutorial-text">
+      <p class="tutorial__text"></p>
+      <p class="tutorial__hint"></p>
+    </div>
     <div class="tutorial__actions">
-      <button class="tutorial-button" type="button" data-tutorial="continue" hidden>continue</button>
-      <button class="tutorial-button tutorial-button--primary" type="button" data-tutorial="finish" hidden>finish</button>
       <button class="tutorial-button" type="button" data-tutorial="skip">skip</button>
+      <button class="tutorial-button tutorial-button--primary" type="button" data-tutorial="finish" hidden>got it</button>
     </div>
   </div>
 
@@ -476,23 +655,42 @@
     <button class="favorite-pop__button" type="button"></button>
   </div>
 
-  <!-- emoji picker -->
-  <section class="glass panel picker" id="picker" aria-label="emoji picker" data-size="compact" tabindex="-1" hidden>
+  <!-- the emoji library (0.0.6): search, five ways in, and one scrolling
+       area. explore, color, favorites, recently used and search
+       results are built by js as they are opened; all keeps the familiar
+       categories. browsing never touches the artwork or its history -->
+  <section class="glass panel picker" id="picker" aria-label="emoji library" data-size="compact" data-view="explore" tabindex="-1" hidden>
     <div class="picker__header">
-      <button class="picker__grabber" type="button" aria-label="expand emoji picker"><span aria-hidden="true"></span></button>
-      <div class="picker__bar">
-        <label class="picker__search-field">
-          <svg class="icon picker__search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <circle cx="11" cy="11" r="6"/>
-            <line x1="15.5" y1="15.5" x2="19.5" y2="19.5"/>
-          </svg>
-          <input class="picker__search" type="search" placeholder="search" aria-label="search emoji"
-                 autocomplete="off" autocapitalize="off" spellcheck="false">
-        </label>
-        <nav class="picker__categories" aria-label="emoji categories"></nav>
+      <button class="picker__grabber" type="button" aria-label="make the emoji library taller"><span aria-hidden="true"></span></button>
+      <div class="picker__top">
+      <label class="picker__search-field">
+        <svg class="icon picker__search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="11" cy="11" r="6"/>
+          <line x1="15.5" y1="15.5" x2="19.5" y2="19.5"/>
+        </svg>
+        <input class="picker__search" type="search" placeholder="find an emoji" aria-label="find an emoji"
+               autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      </label>
+      <button class="sheet-head__close picker__close" type="button" aria-label="close the emoji library">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg>
+      </button>
       </div>
+      <nav class="picker__tabs" aria-label="ways to browse">
+        <button class="picker__tab" type="button" data-view="explore" aria-pressed="true">explore</button>
+        <button class="picker__tab" type="button" data-view="color" aria-pressed="false">color</button>
+        <button class="picker__tab" type="button" data-view="all" aria-pressed="false">all</button>
+        <button class="picker__tab picker__tab--icon" type="button" data-view="favorites" aria-pressed="false" aria-label="favorites"><span aria-hidden="true">⭐</span></button>
+        <button class="picker__tab picker__tab--icon" type="button" data-view="recents" aria-pressed="false" aria-label="recently used"><span aria-hidden="true">🕘</span></button>
+      </nav>
+      <!-- one strip under the tabs, for switching without going back: the
+           colors or the categories of all -->
+      <div class="picker__strip" role="group" hidden></div>
+      <nav class="picker__categories" aria-label="emoji categories" hidden></nav>
     </div>
-    <div class="picker__grid"></div>
+    <div class="picker__grid">
+      <div class="picker__view"></div>
+      <div class="picker__all" hidden></div>
+    </div>
   </section>
 </body>
 </html>

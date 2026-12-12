@@ -25,36 +25,56 @@
 }
 
 :root {
-  /* colors: workspace and canvas */
-  --color-workspace: #D8DADC;
-  --color-grid-primary: #C5C8CB;
-  --color-grid-secondary: #D0D2D4;
-  --color-canvas: #FFFFFF;
+  /* colors: midnight blue (0.0.6). a softly lit, blue-tinted room that
+     recedes behind the artwork: the workspace is the deepest navy, floating
+     panels a step lighter, interactive surfaces lighter again, and text a
+     pale blue-white rather than pure white. interface only: canvas colors,
+     emoji and exports are never touched */
+  --navy-workspace: #171F30;
+  --navy-panel: #232E43;
+  --navy-surface: #303E56;
+  --navy-raised: #3B4A65;
+  --color-workspace: var(--navy-workspace);
+  --color-grid-primary: #243049;
+  --color-grid-secondary: #1C2639;
+  --color-surface: var(--navy-surface);   /* text fields, chosen segments */
 
   /* colors: interface */
-  --color-ink: #1D1D1F;
-  --color-ink-muted: #6E6E73;
-  --color-ink-faint: rgba(29, 29, 31, 0.32);
-  --color-on-ink: #FFFFFF;
-  --color-fill-subtle: rgba(29, 29, 31, 0.05);
-  --color-fill: rgba(29, 29, 31, 0.08);
-  --color-fill-pressed: rgba(29, 29, 31, 0.13);
-  --color-separator: rgba(29, 29, 31, 0.08);
-  --color-focus: #0071E3;
-  --color-accent: #FFD43B;       /* warm emoji yellow for primary actions */
-  --color-accent-pressed: #F5C518;
-  --color-on-accent: #1D1D1F;
+  --color-ink: #DFE7F4;                   /* text and symbols */
+  --color-ink-muted: #9BA8BF;
+  --color-ink-faint: rgba(223, 231, 244, 0.34);
+  --color-on-ink: var(--navy-workspace);  /* text on an ink-colored chip */
+  --color-fill-subtle: rgba(112, 140, 188, 0.12);
+  --color-fill: rgba(112, 140, 188, 0.22);      /* ≈ #303E56 over a panel */
+  --color-fill-pressed: rgba(112, 140, 188, 0.34);
+  --color-separator: rgba(223, 231, 244, 0.09);
+  /* jellyfish palette: the primary blue is the interface accent (primary
+     buttons, active controls, highlights); the others support it
+     sparingly. never used in artwork. text on any of them is navy
+     (#171F30, 10.6:1 on primary) */
+  --jelly-blue: #8BCDF2;         /* primary accent */
+  --jelly-light: #B5E5FA;        /* lighter accent */
+  --jelly-deep: #729EE4;         /* deeper accent */
+  --jelly-lavender: #B6B5EF;     /* complementary lavender */
+  --color-accent: var(--jelly-blue);
+  --color-accent-pressed: var(--jelly-light);
+  --color-accent-soft: rgba(139, 205, 242, 0.2);  /* the primary, as a tint */
+  --color-accent-line: var(--jelly-blue);         /* lines and outlines on navy */
+  --color-on-accent: var(--navy-workspace);
+  --color-focus: var(--jelly-blue);
+  --color-danger: #FF6B61;       /* a softer red that reads on navy */
+  --color-on-danger: #1A0F12;
 
-  /* glass material */
-  --glass-fill: rgba(250, 250, 252, 0.7);
-  --glass-fill-strong: rgba(250, 250, 252, 0.8);
-  --glass-fill-solid: #F5F5F7;
+  /* glass material: navy, translucent, with a faint top light */
+  --glass-fill: rgba(35, 46, 67, 0.74);
+  --glass-fill-strong: rgba(35, 46, 67, 0.86);
+  --glass-fill-solid: var(--navy-panel);
   --glass-blur: 22px;
-  --glass-saturate: 180%;
-  --glass-edge: 0 0 0 0.5px rgba(29, 29, 31, 0.1);
-  --glass-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 0.5px rgba(255, 255, 255, 0.5);
-  --shadow-float: 0 1px 2px rgba(15, 20, 25, 0.05), 0 6px 20px rgba(15, 20, 25, 0.08);
-  --shadow-panel: 0 2px 6px rgba(15, 20, 25, 0.05), 0 20px 50px rgba(15, 20, 25, 0.14);
+  --glass-saturate: 140%;
+  --glass-edge: 0 0 0 0.5px rgba(223, 231, 244, 0.12);
+  --glass-highlight: inset 0 0.5px 0 rgba(223, 231, 244, 0.16), inset 0 0 0 0.5px rgba(223, 231, 244, 0.05);
+  --shadow-float: 0 1px 2px rgba(6, 10, 20, 0.22), 0 6px 20px rgba(6, 10, 20, 0.22);
+  --shadow-panel: 0 2px 6px rgba(6, 10, 20, 0.22), 0 20px 50px rgba(6, 10, 20, 0.38);
 
   /* grid (initial values; js keeps the grid aligned with the view) */
   --grid-size: 40px;
@@ -71,7 +91,14 @@
   /* safe areas */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* while the on-screen keyboard is up, js sets --keyboard-inset to the
+     part of the screen it covers, so everything anchored to the bottom
+     (timeline, picker, branches, toasts) rises above it; the canvas itself
+     never resizes for it */
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--keyboard-inset, 0px));
+  /* the visible height: 100vh where dvh is unknown, then 100dvh (follows
+     the browser's toolbars as they show and hide) */
+  --view-height: 100vh;
   --safe-left: env(safe-area-inset-left, 0px);
 
   /* edge offset for floating controls */
@@ -81,13 +108,11 @@
   --control-size: 48px;          /* height of every floating control */
   --tools-anchor-width: 60px;    /* chevron + 🎨 */
   --tool-size: 44px;             /* touch target of an emoji button */
-  /* the toolbox grid: four columns beside 🎨, two rows of icon + label.
-     room is always kept on the left for the tab that shows the emoji being
-     placed, so cells share what is left (about 44px at 320px, 54px at
-     375px, 64px on wider screens) and the panel never changes size */
+  /* the toolbox grid: five columns beside 🎨, two rows of icon + label.
+     cells share the width (about 46px at 320px, 56px at 375px, 64px on
+     wider screens), so the panel never changes size */
   --tool-grid-pad: 6px;
-  --tab-room: calc(var(--tool-size) + 22px);
-  --tool-cell-w: clamp(42px, calc((100vw - 2 * var(--edge-offset) - var(--tools-anchor-width) - 2 * var(--tool-grid-pad) - 6px - var(--tab-room)) / 4), 64px);
+  --tool-cell-w: clamp(52px, calc((100vw - 2 * var(--edge-offset) - var(--tools-anchor-width) - 2 * var(--tool-grid-pad) - 6px) / 4), 66px);
   --tool-cell-h: 58px;
   --icon-size: 22px;
   --icon-size-small: 14px;
@@ -98,7 +123,9 @@
   --timeline-width: min(232px, calc(100vw - 2 * var(--edge-offset) - 2 * var(--control-size) - 2 * var(--space-5)));
 
   /* sheets */
-  --sheet-height-compact: max(250px, 35vh);
+  /* the library's first height: about half the screen, but never so short
+     that browsing gets cramped (on small phones that is most of it) */
+  --sheet-height-compact: max(min(var(--sheet-height-expanded), 400px), 56vh);
   --sheet-height-expanded: calc(100vh - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset) - var(--control-size) - var(--space-3));
 
   /* radii */
@@ -125,8 +152,17 @@
 
 @supports (height: 1dvh) {
   :root {
-    --sheet-height-compact: max(250px, 35dvh);
+    --view-height: 100dvh;
+    --sheet-height-compact: max(min(var(--sheet-height-expanded), 400px), 56dvh);
     --sheet-height-expanded: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset) - var(--control-size) - var(--space-3));
+  }
+}
+
+/* short phones (320 × 568 and the like): the library opens at its full
+   height straight away; a compact sheet would leave too few emoji to see */
+@media (max-height: 660px) {
+  :root {
+    --sheet-height-compact: var(--sheet-height-expanded);
   }
 }
 
@@ -274,7 +310,10 @@ svg {
   cursor: default;
 }
 
-body[data-mode="place"] .stage {
+/* place anywhere and drawing: every press makes something. place & move
+   keeps the ordinary pointer, since presses there also select and move */
+body[data-mode="place"][data-place-anywhere="true"] .stage,
+body[data-mode="draw"] .stage {
   cursor: crosshair;
 }
 
@@ -377,6 +416,37 @@ body[data-mode="place"] .stage {
   stroke-width: var(--icon-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* drawn symbols (the sprite at the top of index.html): plain lines in the
+   text color, sized like the text around them unless a size is given */
+.symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.sym {
+  display: inline-block;
+  flex: none;
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: -0.16em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+
+.sym--tool {
+  display: block;
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.2;
+  color: var(--color-ink);
 }
 
 .emoji-icon {
@@ -497,16 +567,16 @@ body[data-tools-cover="true"] .control-bar--help > * {
 }
 
 .tools-shape__shadow-soft {
-  fill: rgba(15, 20, 25, 0.1);
+  fill: rgba(6, 10, 20, 0.28);
 }
 
 .tools-shape__shadow-tight {
-  fill: rgba(15, 20, 25, 0.06);
+  fill: rgba(6, 10, 20, 0.2);
 }
 
 .tools-shape__edge path {
   fill: none;
-  stroke: rgba(29, 29, 31, 0.1);
+  stroke: rgba(223, 231, 244, 0.13);
   stroke-width: 0.75;
 }
 
@@ -592,7 +662,7 @@ body[data-tools-cover="true"] .control-bar--help > * {
 
 /* an active mode (➕ placing) shows on its cell */
 .tools__row .tool-button[aria-pressed="true"] {
-  background: var(--color-fill);
+  background: var(--color-accent-soft);
 }
 
 .tools__row .tool-button[aria-pressed="true"] .tool-button__label {
@@ -629,157 +699,193 @@ body[data-tools-cover="true"] .control-bar--help > * {
 }
 
 
-/* 9. timeline (bottom center)
-   ========================================================================== */
-
+/* 9. timeline (0.0.6)
+   ========================================================================
+   closed: a small pill, "⏳ timeline ⌃", bottom center. open: a sheet in
+   the same place, organised around three things to do: explore moments
+   (the description and the line of moments), play them back (a big round
+   play between quieter previous and next), and go further (🌿 branches,
+   🎞️ animate). */
 .control-bar--timeline {
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: calc(var(--safe-bottom) + var(--edge-offset));
-  transform: translateX(-50%);
-  z-index: 2;
+  justify-content: center;
 }
 
-/* a capsule that grows upward into the timeline panel; ⏳ stays at its
-   lower left corner */
-.timeline {
-  position: relative;
-  width: var(--timeline-width);
+.timeline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: var(--timeline-height);
-  overflow: hidden;
-  border-radius: 22px;
-  color: var(--color-ink-muted);
-  transition:
-    width var(--duration-morph) var(--ease-spring),
-    height var(--duration-morph) var(--ease-spring),
-    border-radius var(--duration-morph) var(--ease-spring);
-}
-
-.timeline[data-open="true"] {
-  width: min(520px, calc(100vw - 2 * var(--edge-offset)));
-  height: var(--timeline-open-height);
-  border-radius: 26px;
-  background: var(--glass-fill-strong);
-}
-
-.timeline__toggle {
-  position: absolute;
-  left: 2px;
-  bottom: 0;
-  width: var(--timeline-height);
-  height: var(--timeline-height);
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
+  padding: 0 12px 0 14px;
   border-radius: var(--radius-capsule);
-  background: transparent;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.timeline .emoji-icon {
-  font-size: 20px;
-}
-
-.timeline__toggle .emoji-icon {
-  transition: transform var(--duration-morph) var(--ease-spring);
-}
-
-.timeline[data-open="true"] .timeline__toggle .emoji-icon {
-  transform: rotate(180deg);
-}
-
-.timeline__panel {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-rows: auto auto var(--timeline-height);
-  align-content: end;
-  gap: 4px;
-  padding: 10px 10px 0;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fade) ease;
-}
-
-.timeline[data-open="true"] .timeline__panel {
-  opacity: 1;
-  pointer-events: auto;
-  transition-delay: 80ms;
-}
-
-.timeline__status {
-  min-height: 1.3em;
-  padding: 0 6px;
+  background: rgba(23, 31, 48, 0.72);
+  box-shadow: var(--glass-highlight), inset 0 0 0 1px rgba(139, 205, 242, 0.45), var(--shadow-float);
+  color: var(--color-ink);
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--letter-spacing-label);
-  line-height: var(--line-height-tight);
-  color: var(--color-ink);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: transform var(--duration-press) ease, box-shadow var(--duration-fade) ease;
+}
+
+.timeline-pill:hover {
+  box-shadow: var(--glass-highlight), inset 0 0 0 1.5px var(--color-accent-line), var(--shadow-float);
+}
+
+.timeline-pill:active {
+  transform: scale(0.96);
+}
+
+.timeline-pill .emoji-icon {
+  font-size: 18px;
+}
+
+.timeline-pill__chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--color-accent);
+}
+
+.timeline-pill.is-bumped .emoji-icon {
+  animation: timeline-bump 360ms var(--ease-spring);
+}
+
+@keyframes timeline-bump {
+  50% { transform: scale(1.18) rotate(-8deg); }
+}
+
+body[data-timeline="open"] .timeline-pill {
+  visibility: hidden;
+}
+
+.timeline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0 auto;
+  width: min(520px, calc(100vw - 2 * var(--edge-offset) - var(--safe-left) - var(--safe-right)));
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 6px 14px 12px;
+  border-radius: var(--radius-panel);
+  background: var(--glass-fill-strong);
+  box-shadow: var(--glass-highlight), var(--glass-edge), var(--shadow-panel);
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(12px) scale(0.98);
+  transform-origin: bottom center;
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.timeline.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.timeline__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-bottom: -4px;
+}
+
+.timeline__head .timeline__collapse {
+  width: 40px;
+  height: 40px;
+}
+
+.timeline__title {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
   white-space: nowrap;
+}
+
+.timeline__branch {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
 }
 
-/* a message (reset confirmation, branch limit) wraps onto a second line
-   instead of being cut off on narrow phones */
-.timeline__status[data-message="true"],
-.timeline__status[data-long="true"] {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  white-space: normal;
-  font-size: 13px;
+.timeline__collapse,
+.sheet-head__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
 }
 
-.timeline__rail-space {
-  height: 32px;
+.timeline__collapse:hover,
+.sheet-head__close:hover {
+  background: var(--color-fill-subtle);
 }
 
-/* the scrubber: a rail with event ticks, a fill, and the playhead. it is
-   always visible: in the closed capsule it is a live strip next to ⏳ that
-   gains a tick with every change; open, it rises above the controls. */
+.timeline__collapse .icon,
+.sheet-head__close .icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* what the moment being shown did, in a few words */
+.timeline__moment {
+  min-height: 1.3em;
+  font-size: 18px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.timeline__moment[data-message="true"] {
+  font-size: var(--font-size-base);
+  color: var(--color-ink-muted);
+}
+
+/* the line of moments: a generous strip for a finger, a thin line inside */
 .timeline__scrubber {
-  position: absolute;
-  left: 50px;
-  right: 16px;
-  bottom: calc((var(--timeline-height) - 32px) / 2);
-  height: 32px;
+  position: relative;
+  height: 44px;
+  margin: -6px 4px -4px;
   cursor: pointer;
   touch-action: none;
-  transition:
-    left var(--duration-morph) var(--ease-spring),
-    right var(--duration-morph) var(--ease-spring),
-    bottom var(--duration-morph) var(--ease-spring);
-}
-
-.timeline[data-open="true"] .timeline__scrubber {
-  left: 22px;
-  right: 22px;
-  bottom: calc(var(--timeline-height) + 4px);
-}
-
-/* a taller invisible strip, so the moments are easy to reach with a finger */
-.timeline__scrubber::after {
-  content: "";
-  position: absolute;
-  left: -6px;
-  right: -6px;
-  top: -8px;
-  bottom: -8px;
+  border-radius: var(--radius-capsule);
 }
 
 .timeline__scrubber::before {
-  content: "";
+  content: '';
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
   height: 4px;
   margin-top: -2px;
-  border-radius: var(--radius-capsule);
-  background: var(--color-fill-pressed);
+  border-radius: 2px;
+  background: rgba(223, 231, 244, 0.12);
+}
+
+.timeline__scrubber:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .timeline__ticks {
@@ -787,7 +893,6 @@ body[data-tools-cover="true"] .control-bar--help > * {
   inset: 0;
   width: 100%;
   height: 100%;
-  pointer-events: none;
 }
 
 .timeline__fill {
@@ -796,12 +901,13 @@ body[data-tools-cover="true"] .control-bar--help > * {
   top: 50%;
   height: 4px;
   margin-top: -2px;
-  border-radius: var(--radius-capsule);
-  background: var(--color-ink);
-  opacity: 0.16;
+  border-radius: 2px;
+  background: var(--color-accent);
+  opacity: 0.55;
   pointer-events: none;
 }
 
+/* the moment shown: a soft white bead with a blue ring */
 .timeline__knob {
   position: absolute;
   top: 50%;
@@ -809,57 +915,9 @@ body[data-tools-cover="true"] .control-bar--help > * {
   height: 22px;
   margin: -11px 0 0 -11px;
   border-radius: 50%;
-  background: var(--color-canvas);
-  box-shadow: 0 1px 4px rgba(15, 20, 25, 0.25), 0 0 0 0.5px rgba(29, 29, 31, 0.15);
+  background: #F4F8FD;
+  box-shadow: 0 0 0 3px var(--color-accent), 0 2px 8px rgba(0, 0, 0, 0.4);
   pointer-events: none;
-  transition:
-    width var(--duration-morph) var(--ease-spring),
-    height var(--duration-morph) var(--ease-spring),
-    margin var(--duration-morph) var(--ease-spring);
-}
-
-/* closed: a smaller "now" marker at the end of the strip */
-.timeline[data-open="false"] .timeline__knob {
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-}
-
-.timeline[data-open="false"] .timeline__fill {
-  opacity: 0.12;
-}
-
-/* the playhead: a soft white bead with a small ink center, the moment shown */
-.timeline__knob::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
-  border-radius: 50%;
-  background: var(--color-ink);
-  opacity: 0.55;
-  transition: opacity var(--duration-fade) ease;
-}
-
-.timeline[data-open="false"] .timeline__knob::after {
-  opacity: 0;
-}
-
-/* each change gives the marker a small pulse */
-.timeline__knob.is-bumped {
-  animation: timeline-bump 360ms var(--ease-spring);
-}
-
-@keyframes timeline-bump {
-  40% { transform: scale(1.35); }
-}
-
-.timeline__reset[data-confirm="true"] {
-  background: #FF3B30;
-  color: #FFFFFF;
 }
 
 .timeline__scrubber[aria-disabled="true"] {
@@ -867,126 +925,187 @@ body[data-tools-cover="true"] .control-bar--help > * {
   cursor: default;
 }
 
-.timeline__controls {
+/* playback: the round play button leads; previous and next are quieter */
+.timeline__transport {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-left: calc(var(--timeline-height) + 2px);
+  justify-content: center;
+  gap: 18px;
 }
 
-.timeline__speed {
-  min-width: 44px;
-  height: 36px;
-  padding: 0 10px;
+.timeline__step {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-capsule);
+  border-radius: 50%;
   background: var(--color-fill-subtle);
-  font-family: var(--font-family-numeric);
-  font-size: var(--font-size-small);
-  font-weight: 600;
   color: var(--color-ink);
   cursor: pointer;
   touch-action: manipulation;
 }
 
-/* 🎞️ animation: the range between two handles, and its own controls */
-.timeline__anim {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-left: calc(var(--timeline-height) + 2px);
+.timeline__step .icon {
+  width: 24px;
+  height: 24px;
 }
 
-.timeline__anim[hidden] {
-  display: none;
+.timeline__step:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
-.timeline[data-anim="true"] .timeline__controls {
-  display: none;
-}
-
-.timeline__export {
+.timeline__play {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   background: var(--color-accent);
   color: var(--color-on-accent);
+  box-shadow: 0 4px 16px rgba(139, 205, 242, 0.28);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--duration-press) ease;
 }
 
-.timeline__export[aria-busy="true"] {
+.timeline__play:active {
+  transform: scale(0.94);
+}
+
+.timeline__play:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.timeline__play-icon {
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
+}
+
+.timeline__play-icon .is-pause,
+[data-playing="true"] > .timeline__play-icon .is-play {
+  display: none;
+}
+
+[data-playing="true"] > .timeline__play-icon .is-pause {
+  display: inline;
+}
+
+.timeline__info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.choices.timeline__speeds > button {
+  min-width: 40px;
+  padding: 0 7px;
+}
+
+.timeline__count {
+  font-family: var(--font-family-numeric);
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
+}
+
+/* a small set of choices in one capsule (speeds, loop) */
+.choices {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill-subtle);
+}
+
+.choices > button {
+  min-width: 44px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--color-ink-muted);
+  font-family: var(--font-family-numeric);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.choices > button[aria-checked="true"] {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-line);
+}
+
+.choices > button:focus-visible,
+.timeline__step:focus-visible,
+.timeline__play:focus-visible,
+.timeline__action:focus-visible,
+.timeline-pill:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.timeline__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-separator);
+}
+
+.timeline__action {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-capsule);
   background: var(--color-fill);
   color: var(--color-ink);
-}
-
-.timeline__done .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.timeline__range,
-.timeline__handle {
-  display: none;
-  position: absolute;
-  pointer-events: none;
-}
-
-.timeline[data-anim="true"] .timeline__range,
-.timeline[data-anim="true"] .timeline__handle {
-  display: block;
-}
-
-/* the chosen part of the rail */
-.timeline__range {
-  top: 50%;
-  height: 8px;
-  margin-top: -4px;
-  border-radius: var(--radius-capsule);
-  background: var(--color-accent);
-  opacity: 0.6;
-  box-shadow: 0 0 0 1px rgba(29, 29, 31, 0.08);
-}
-
-/* the two handles: easy to grab (the whole area near one picks it up),
-   with a grip line */
-.timeline__handle {
-  z-index: 1;
-  top: 50%;
-  width: 14px;
-  height: 30px;
-  margin: -15px 0 0 -7px;
-  border-radius: 7px;
-  background: var(--color-accent);
-  box-shadow: 0 1px 4px rgba(15, 20, 25, 0.3), 0 0 0 1px rgba(29, 29, 31, 0.15);
-}
-
-.timeline__handle::after {
-  content: "";
-  position: absolute;
-  left: 6px;
-  top: 9px;
-  width: 2px;
-  height: 12px;
-  border-radius: 1px;
-  background: rgba(29, 29, 31, 0.45);
-}
-
-.timeline[data-anim="true"] .timeline__fill {
-  display: none;
-}
-
-.timeline[data-anim="true"] .timeline__knob {
-  z-index: 2;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  opacity: 0.95;
-}
-
-.timeline[data-anim="true"] .timeline__knob::after {
-  width: 4px;
-  height: 4px;
-  margin: -2px 0 0 -2px;
-}
-
-.timeline__export {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
   white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.timeline__action:active {
+  background: var(--color-fill-pressed);
+}
+
+/* short landscape screens: the sheet scrolls rather than shrinking
+   controls; playback and the speeds share a row */
+@media (max-height: 480px) and (min-width: 560px) {
+  .timeline {
+    left: auto;
+    right: var(--safe-right);
+    width: min(380px, 54vw);
+    margin: 0;
+    gap: 6px;
+    padding-top: 6px;
+    transform-origin: bottom right;
+  }
+  .timeline__moment {
+    min-height: 0;
+    font-size: var(--font-size-base);
+  }
+  .timeline__transport {
+    gap: 12px;
+  }
+  .timeline__play {
+    width: 52px;
+    height: 52px;
+  }
 }
 
 /* after a png export: an optional share, where the browser can share files */
@@ -1135,6 +1254,8 @@ body[data-transforming="true"] .controls * {
 }
 
 .layer-row {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1146,7 +1267,7 @@ body[data-transforming="true"] .controls * {
 }
 
 .layer-row[aria-selected="true"] {
-  background: rgba(0, 113, 227, 0.14);
+  background: var(--color-accent-soft);
 }
 
 .layer-row.is-dragging {
@@ -1154,8 +1275,8 @@ body[data-transforming="true"] .controls * {
 }
 
 .layer-row.is-drop-target {
-  background: rgba(0, 113, 227, 0.22);
-  box-shadow: inset 0 0 0 1.5px rgba(0, 113, 227, 0.8);
+  background: rgba(139, 205, 242, 0.45);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-line);
 }
 
 .layer-row__expand {
@@ -1279,6 +1400,49 @@ body[data-transforming="true"] .controls * {
   color: var(--color-ink-muted);
 }
 
+/* swipe a row left to reveal delete: the row's contents slide left and a
+   red delete button grows in from the right edge */
+.layer-row > :not(.layer-row__delete) {
+  transform: translateX(var(--swipe, 0px));
+}
+
+.layer-row.is-settling > :not(.layer-row__delete),
+.layer-row.is-settling > .layer-row__delete {
+  transition: transform var(--duration-morph) var(--ease-spring), width var(--duration-morph) var(--ease-spring);
+}
+
+.layer-row__delete {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  bottom: 2px;
+  width: calc(-1 * var(--swipe, 0px));
+  display: grid;
+  place-items: center;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.layer-row__delete:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .layer-row.is-settling > * {
+    transition: none !important;
+  }
+}
+
 /* where a dragged layer will land */
 .layers__indicator {
   position: absolute;
@@ -1297,29 +1461,12 @@ body[data-layer-drag="true"] {
 /* the checkerboard that stands for "no background" (an editing aid only:
    never drawn into exports) */
 :root {
-  --checker: repeating-conic-gradient(#E3E4E6 0% 25%, #FFFFFF 0% 50%) 0 0 / 12px 12px;
+  --checker: repeating-conic-gradient(#D3D9E3 0% 25%, #EEF1F6 0% 50%) 0 0 / 12px 12px;
 }
 
 body[data-loading="true"] .stage,
 body[data-loading="true"] .controls {
   pointer-events: none;
-}
-
-/* 💌 export: the object menu's look, under the toolbox's right edge */
-.export-menu {
-  top: 0;
-  left: 0;
-  padding: 4px;
-  border-radius: 20px;
-  opacity: 0;
-  transform: translateY(-6px) scale(0.97);
-  transform-origin: top right;
-  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
-}
-
-.export-menu.is-open {
-  opacity: 1;
-  transform: none;
 }
 
 /* projects: a gallery of artworks on this device */
@@ -1329,7 +1476,7 @@ body[data-loading="true"] .controls {
   right: 0;
   margin: 0 auto;
   width: min(560px, calc(100vw - 2 * var(--edge-offset)));
-  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1433,7 +1580,7 @@ body[data-loading="true"] .controls {
 
 .gallery[data-selecting="true"] .gallery__select {
   background: var(--color-ink);
-  color: var(--color-canvas);
+  color: var(--color-on-ink);
 }
 
 /* while selecting, new and import step aside */
@@ -1455,8 +1602,8 @@ body[data-loading="true"] .controls {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: inset 0 0 0 1.5px rgba(29, 29, 31, 0.35);
+  background: rgba(23, 31, 48, 0.7);
+  box-shadow: inset 0 0 0 1.5px rgba(223, 231, 244, 0.7);
 }
 
 .gallery .project-card[data-selected="true"] .project-card__open {
@@ -1481,7 +1628,7 @@ body[data-loading="true"] .controls {
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 12px 12px 16px;
-  border-top: 0.5px solid rgba(29, 29, 31, 0.12);
+  border-top: 0.5px solid var(--color-separator);
 }
 
 .gallery__count {
@@ -1565,7 +1712,7 @@ body[data-loading="true"] .controls {
   max-height: 100%;
   min-height: 0;
   border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(15, 20, 25, 0.18);
+  box-shadow: 0 1px 4px rgba(6, 10, 20, 0.35);
   object-fit: contain;
 }
 
@@ -1646,8 +1793,8 @@ body[data-loading="true"] .controls {
 }
 
 .project-action--danger {
-  background: #FF3B30;
-  color: #FFFFFF;
+  background: var(--color-danger);
+  color: var(--color-on-danger);
 }
 
 .project-card__confirm {
@@ -1663,7 +1810,7 @@ body[data-loading="true"] .controls {
   padding: 0 10px;
   border: 0;
   border-radius: 10px;
-  background: var(--color-canvas);
+  background: var(--color-surface);
   box-shadow: inset 0 0 0 1.5px var(--color-focus);
   font-size: var(--font-size-base); /* 16px prevents ios zoom on focus */
 }
@@ -1673,7 +1820,7 @@ body[data-loading="true"] .controls {
   top: calc(var(--safe-top) + var(--edge-offset) + var(--control-size) + var(--space-2));
   left: calc(var(--safe-left) + var(--edge-offset));
   width: min(360px, calc(100vw - 2 * var(--edge-offset)));
-  max-height: min(560px, calc(100dvh - var(--control-size) - var(--timeline-height) - 4 * var(--edge-offset) - var(--space-2)));
+  max-height: min(560px, calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - var(--control-size) - var(--timeline-height) - 4 * var(--edge-offset) - var(--space-2)));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1709,33 +1856,74 @@ body[data-loading="true"] .controls {
   padding: 0 16px 14px;
 }
 
+/* each topic: one line (icon, name, gist) that opens to a few details */
 .help__section {
-  padding: 10px 0;
   border-top: 0.5px solid var(--color-separator);
 }
 
-.help__section:first-child {
-  border-top: 0;
-}
-
-.help__section h3 {
-  display: flex;
+.help__section summary {
+  display: grid;
+  grid-template-columns: 26px auto 1fr 14px;
   align-items: center;
   gap: 8px;
-  margin: 0 0 4px;
+  min-height: 46px;
+  padding: 4px 0;
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.help__section summary::-webkit-details-marker {
+  display: none;
+}
+
+/* the chevron turns when the topic opens */
+.help__section summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 1.75px solid var(--color-ink-faint);
+  border-bottom: 1.75px solid var(--color-ink-faint);
+  transform: rotate(-45deg);
+  transition: transform var(--duration-fade) ease;
+}
+
+.help__section[open] summary::after {
+  transform: rotate(45deg);
+}
+
+.help__icon {
+  font-family: var(--font-family-emoji);
+  font-size: 18px;
+  text-align: center;
+}
+
+.help__name {
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--letter-spacing-label);
+  white-space: nowrap;
 }
 
-.help__section h3 span {
-  font-family: var(--font-family-emoji);
-  font-size: 18px;
+.help__gist {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-ink-muted);
+}
+
+.help__section[open] {
+  padding-bottom: 10px;
 }
 
 .help__section p,
 .help__keys {
-  margin: 4px 0 0;
+  margin: 4px 0 0 34px;
   font-size: 13px;
   line-height: 1.4;
   color: var(--color-ink-muted);
@@ -1751,27 +1939,29 @@ body[data-loading="true"] .controls {
 .help__keys li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }
 
-/* a tiny picture of tapping an emoji to select it */
-.help__demo {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-family-emoji);
-  font-size: 20px;
+/* help's home screen topic: in the browser, or opened from the home screen */
+.only-standalone {
+  display: none;
 }
 
-.help__arrow {
-  font-family: var(--font-family);
-  font-size: 13px;
-  color: var(--color-ink-faint);
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .only-standalone {
+    display: block;
+  }
+
+  .only-browser {
+    display: none !important;
+  }
 }
 
-.help__selected {
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 3.5px rgba(0, 113, 227, 0.9);
+/* words for the input in use: tap with touch, click with a mouse */
+body[data-input="mouse"] .only-touch,
+body:not([data-input="mouse"]) .only-mouse {
+  display: none;
 }
 
 .help kbd {
@@ -1783,35 +1973,7 @@ body[data-loading="true"] .controls {
   color: var(--color-ink);
 }
 
-/* first visit: a small invitation above the timeline (never a full screen) */
-.tutorial-invite {
-  position: fixed;
-  z-index: calc(var(--z-panel) + 3);
-  left: 0;
-  right: 0;
-  margin: 0 auto;
-  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
-  width: min(320px, calc(100vw - 2 * var(--edge-offset)));
-  padding: 14px 14px 12px;
-  border-radius: 22px;
-  text-align: center;
-  opacity: 0;
-  transform: translateY(8px) scale(0.98);
-  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
-}
-
-.tutorial-invite.is-open {
-  opacity: 1;
-  transform: none;
-}
-
-.tutorial-invite__title {
-  margin: 0 0 10px;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-bold);
-}
-
-.tutorial-invite__actions,
+/* the intro's buttons */
 .tutorial__actions {
   display: flex;
   justify-content: center;
@@ -1836,7 +1998,179 @@ body[data-loading="true"] .controls {
   color: var(--color-on-accent);
 }
 
-/* the tour's prompt, placed by js next to what it talks about */
+/* welcome (first visit only): dark like the default canvas, everything
+   centered in one column; scrolls if the screen is very short */
+.welcome {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-panel) + 10);
+  display: flex;
+  overflow-y: auto;
+  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 24px) calc(var(--safe-bottom) + 24px) calc(var(--safe-left) + 24px);
+  background:
+    radial-gradient(120% 70% at 50% 38%, rgba(114, 158, 228, 0.18), rgba(182, 181, 239, 0.05) 45%, rgba(23, 31, 48, 0) 70%),
+    var(--navy-workspace);
+  color: var(--color-ink);
+  opacity: 1;
+  transition: opacity var(--duration-morph) ease;
+  /* the emoji composition scales with the screen */
+  --art-unit: clamp(34px, min(12vw, calc(var(--view-height) * 0.075)), 58px);
+}
+
+.welcome[hidden] {
+  display: none;
+}
+
+.welcome.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.welcome__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  text-align: center;
+}
+
+/* until the library confirms a first visit, only the dark cover shows */
+.welcome[data-state="pending"] .welcome__inner {
+  opacity: 0;
+  transition: none;
+}
+
+.welcome__inner {
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) ease;
+}
+
+.welcome.is-leaving .welcome__inner {
+  transform: scale(1.03);
+}
+
+.welcome__wordmark {
+  margin: 0;
+  font-size: 52px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--jelly-blue);
+}
+
+.welcome__art {
+  position: relative;
+  width: calc(var(--art-unit) * 5);
+  height: calc(var(--art-unit) * 4);
+  margin: 18px 0 16px;
+}
+
+.welcome__art span {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  z-index: var(--z);
+  font-family: var(--font-family-emoji);
+  font-size: calc(var(--art-unit) * var(--s));
+  line-height: 1;
+  transform: translate(-50%, -50%) rotate(var(--r));
+  animation: welcome-drift 6s ease-in-out var(--d) infinite;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@keyframes welcome-drift {
+  50% { transform: translate(-50%, calc(-50% - 5px)) rotate(calc(var(--r) + 4deg)); }
+}
+
+.welcome__intro {
+  max-width: 300px;
+}
+
+.welcome__lead,
+.welcome__sub {
+  margin: 0;
+  line-height: 1.35;
+}
+
+.welcome__lead {
+  font-size: 18px;
+  font-weight: var(--font-weight-bold);
+}
+
+.welcome__sub {
+  margin-top: 6px;
+  font-size: var(--font-size-base);
+  color: rgba(223, 231, 244, 0.74);
+}
+
+/* the one action: primary blue, ink text (9.6:1) */
+.welcome__play {
+  min-width: 200px;
+  min-height: 54px;
+  margin-top: 28px;
+  padding: 0 32px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: var(--font-weight-bold);
+  box-shadow: 0 6px 24px rgba(139, 205, 242, 0.28);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--duration-press) ease, background-color var(--duration-fade) ease;
+}
+
+.welcome__play:active {
+  background: var(--color-accent-pressed);
+  transform: scale(0.97);
+}
+
+.welcome__play:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 3px;
+}
+
+.welcome__privacy {
+  margin: 16px 0 0;
+  font-size: var(--font-size-small);
+  color: rgba(223, 231, 244, 0.56);
+}
+
+/* phones on their side: everything a little closer together */
+@media (max-height: 500px) {
+  .welcome {
+    --art-unit: clamp(22px, calc(var(--view-height) * 0.06), 40px);
+    padding-top: calc(var(--safe-top) + 12px);
+    padding-bottom: calc(var(--safe-bottom) + 12px);
+  }
+
+  .welcome__wordmark {
+    font-size: 36px;
+  }
+
+  .welcome__art {
+    margin: 6px 0 4px;
+  }
+
+  .welcome__sub {
+    margin-top: 2px;
+  }
+
+  .welcome__play {
+    min-height: 46px;
+    margin-top: 12px;
+  }
+
+  .welcome__privacy {
+    margin-top: 8px;
+  }
+}
+
+/* the intro's prompt, placed by js next to what it talks about */
 .tutorial {
   position: fixed;
   z-index: calc(var(--z-panel) + 3);
@@ -1866,15 +2200,28 @@ body[data-loading="true"] .controls {
 }
 
 .tutorial__text {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
   line-height: 1.3;
   color: var(--color-ink);
 }
 
+/* how to do it, in the words of the input in use (tap or click) */
+.tutorial__hint {
+  margin: 3px 0 0;
+  font-size: var(--font-size-small);
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
+.tutorial__hint:empty {
+  display: none;
+}
+
 .tutorial__actions {
   justify-content: flex-end;
+  margin-top: 8px;
 }
 
 .tutorial__actions .tutorial-button {
@@ -1886,13 +2233,13 @@ body[data-loading="true"] .controls {
    reduced motion) */
 .tutorial-highlight {
   border-radius: 16px;
-  box-shadow: inset 0 0 0 2.5px var(--color-accent);
-  background-color: rgba(255, 212, 59, 0.28);
+  box-shadow: inset 0 0 0 2.5px var(--color-accent-line);
+  background-color: rgba(139, 205, 242, 0.4);
   animation: tutorial-pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes tutorial-pulse {
-  50% { background-color: rgba(255, 212, 59, 0.08); }
+  50% { background-color: rgba(139, 205, 242, 0.1); }
 }
 
 /* the first thing help says: how to begin */
@@ -1919,19 +2266,36 @@ body[data-loading="true"] .controls {
   touch-action: manipulation;
 }
 
-/* the branch list rises just above the timeline */
+/* sheets (0.0.6): branches and the animation share a header with a close */
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 4px 20px;
+}
+
+.sheet-head__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--font-size-large);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+}
+
+/* 🌿 branch your ideas: over the open timeline, from the bottom */
 .branches {
   left: 0;
   right: 0;
   margin: 0 auto;
-  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-open-height) + 8px);
-  /* the same width as the open timeline, so their edges line up */
-  width: min(520px, calc(100vw - 2 * var(--edge-offset)));
-  max-height: calc(100dvh - var(--timeline-open-height) - 120px);
-  overflow-y: auto;
-  padding: 8px;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset));
+  z-index: calc(var(--z-panel) + 1);
+  width: min(520px, calc(100vw - 2 * var(--edge-offset) - var(--safe-left) - var(--safe-right)));
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   opacity: 0;
-  transform: translateY(8px) scale(0.98);
+  transform: translateY(12px) scale(0.98);
   transform-origin: bottom center;
   transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
 }
@@ -1941,17 +2305,100 @@ body[data-loading="true"] .controls {
   transform: none;
 }
 
-.branches__header {
+.branches__body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 16px;
+}
+
+.branches__intro {
+  margin: 0 4px 14px;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+/* the thumbnail of an artwork: its own shape, its own background */
+.branch-thumb {
+  display: block;
+  flex: none;
+  height: 64px;
+  width: auto;
+  max-width: 96px;
+  border-radius: 8px;
+  background: #000000;
+  box-shadow: 0 0 0 1px rgba(223, 231, 244, 0.16);
+}
+
+.branch-thumb[data-transparent="true"] {
+  background: var(--checker);
+}
+
+.branches__grow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1.5px rgba(139, 205, 242, 0.5);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.branches__grow:active {
+  background: rgba(139, 205, 242, 0.3);
+}
+
+.branches__grow[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.branches__grow-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.branches__grow-title {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.branches__grow-note {
+  font-size: var(--font-size-small);
+  color: var(--color-ink);
+}
+
+.branches__grow-from {
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.branches__limit {
+  margin: 10px 4px 0;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+  color: var(--color-ink);
+}
+
+.branches__list-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 4px 8px 8px;
+  margin: 18px 4px 8px;
 }
 
-.branches__title {
+.branches__subtitle {
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--letter-spacing-label);
+  color: var(--color-ink-muted);
 }
 
 .branches__count {
@@ -1962,43 +2409,53 @@ body[data-loading="true"] .controls {
 
 .branches__list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr); /* long names shorten, rows never overflow */
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.branch-row {
+.branch-card {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 2px 2px 2px 4px;
-  border-radius: var(--radius-inner);
-}
-
-.branch-row[data-active="true"] {
+  gap: 10px;
+  min-height: 80px;
+  padding: 8px 6px 8px 8px;
+  border-radius: 18px;
   background: var(--color-fill-subtle);
 }
 
-.branch-row__name {
+.branch-card[data-active="true"] {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-line);
+}
+
+.branch-card__open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 44px;
-  padding: 4px 8px;
+  min-height: 64px;
+  padding: 0;
   border: 0;
   background: transparent;
-  text-align: left;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-bold);
-  line-height: 1.2;
   color: var(--color-ink);
+  text-align: left;
   cursor: pointer;
 }
 
-/* long names take two lines before they shorten */
-.branch-row__label {
+.branch-card__text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.branch-card__name {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2007,40 +2464,62 @@ body[data-loading="true"] .controls {
   overflow-wrap: anywhere;
 }
 
-.branch-row__meta {
-  flex: none;
+.branch-card__meta {
   font-size: var(--font-size-small);
   color: var(--color-ink-muted);
-  padding-right: 4px;
 }
 
-.branch-row__icon .emoji-icon {
+.branch-card__badge {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: var(--radius-capsule);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-bold);
+}
+
+.branch-card__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   font-size: 18px;
+  cursor: pointer;
 }
 
-.branch-row__input {
+.branch-card__icon[aria-disabled="true"] {
+  opacity: 0.35;
+}
+
+.branch-card__input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 40px;
-  padding: 0 10px;
+  height: 44px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-small);
-  background: var(--color-canvas);
+  background: var(--color-surface);
   box-shadow: inset 0 0 0 1.5px var(--color-focus);
+  color: var(--color-ink);
   font-size: var(--font-size-base); /* 16px prevents ios zoom on focus */
 }
 
-.branch-row__confirm {
+.branch-card__confirm {
   flex: 1 1 auto;
   min-width: 0;
-  padding-left: 8px;
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-bold);
-  color: var(--color-ink);
+  overflow-wrap: anywhere;
 }
 
-.branch-row__danger,
-.branch-row__plain {
+.branch-card__danger,
+.branch-card__plain {
   flex: none;
   height: 40px;
   padding: 0 14px;
@@ -2051,117 +2530,861 @@ body[data-loading="true"] .controls {
   cursor: pointer;
 }
 
-.branch-row__danger {
-  background: #FF3B30;
-  color: #FFFFFF;
+.branch-card__danger {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
 }
 
-.branch-row__plain {
+.branch-card__plain {
   background: var(--color-fill);
   color: var(--color-ink);
 }
 
+.branches button:focus-visible,
+.branches input:focus-visible,
+.animate button:focus-visible,
+.export-option:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
 
-/* 9b. object menu
-   ========================================================================== */
-
-.object-menu {
+/* 💌 take your creation with you: three roomy options under the toolbox */
+.export-menu {
   top: 0;
   left: 0;
   display: grid;
-  gap: 2px;
-  padding: 4px;
-  border-radius: 20px;
+  gap: 6px;
+  width: min(340px, calc(100vw - 2 * var(--edge-offset)));
+  padding: 14px 10px 10px;
+  border-radius: 24px;
   opacity: 0;
-  transform: scale(0.96);
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
   transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
 }
 
-.object-menu.is-open {
+.export-menu.is-open {
   opacity: 1;
   transform: none;
 }
 
-/* one continuous glass surface: each row centers whatever actions apply,
-   so fewer actions simply make a shorter row (no empty slots) */
-.object-menu__row {
-  display: flex;
-  justify-content: center;
-  gap: 2px;
+.export-menu__title {
+  margin: 0 8px 6px;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
 }
 
-.object-menu__row:not([hidden]) + .object-menu__row:not([hidden]) {
-  padding-top: 2px;
-  border-top: 0.5px solid var(--color-separator);
-}
-
-/* an emoji icon with a small label underneath; no borders or fills of its
-   own until pressed */
-.menu-button {
-  flex: none;
+.export-option {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  /* up to five per row: narrower on the smallest phones so a full row
-     never overflows the screen */
-  width: clamp(52px, calc((100vw - 2 * var(--edge-offset) - 16px) / 5), 64px);
-  height: 58px;
-  padding: 4px 2px 5px;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 14px 10px 12px;
   border: 0;
-  border-radius: 16px;
-  background: transparent;
+  border-radius: 18px;
+  background: var(--color-fill-subtle);
   color: var(--color-ink);
+  text-align: left;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color var(--duration-fade) ease, transform var(--duration-press) var(--ease-out);
 }
 
-.menu-button[hidden] {
-  display: none;
+.export-option:hover {
+  background: var(--color-fill);
 }
 
-/* the back arrow of the mirror view */
-.menu-button__icon--back .icon {
-  width: 20px;
-  height: 20px;
-  color: var(--color-ink-muted);
+.export-option:active {
+  background: var(--color-fill-pressed);
 }
 
-.menu-button__icon {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 26px;
-  font-family: var(--font-family-emoji);
-  font-size: 23px;
+.export-option__icon {
+  flex: none;
+  font-size: 26px;
   line-height: 1;
 }
 
-.menu-button__label {
-  font-size: 11px;
+.export-option__text {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.export-option__name {
+  font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
-  letter-spacing: var(--letter-spacing-label);
-  line-height: 1.1;
+}
+
+.export-option__note {
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
+}
+
+.export-option__format {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: var(--radius-capsule);
+  box-shadow: inset 0 0 0 1px rgba(223, 231, 244, 0.22);
+  font-family: var(--font-family-numeric);
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-bold);
   color: var(--color-ink-muted);
   white-space: nowrap;
 }
 
-.menu-button:active {
-  background: var(--color-fill);
-  transform: scale(0.94);
+/* 🎞️ bring your creation to life: a sheet on phones, a dialog on wide screens */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-panel) + 1);
+  background: rgba(10, 14, 24, 0.55);
+  opacity: 0;
+  transition: opacity var(--duration-fade) ease;
 }
 
-.menu-button:focus-visible {
-  outline-offset: -2px;
+.scrim.is-open {
+  opacity: 1;
+}
+
+.animate {
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset));
+  z-index: calc(var(--z-panel) + 2);
+  width: min(560px, calc(100vw - 2 * var(--edge-offset) - var(--safe-left) - var(--safe-right)));
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 2 * var(--edge-offset));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(12px) scale(0.98);
+  transform-origin: bottom center;
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.animate.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+@media (min-width: 720px) and (min-height: 600px) {
+  .animate {
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%) scale(0.98);
+    transform-origin: center;
+  }
+  .animate.is-open {
+    transform: translateY(-50%);
+  }
+}
+
+.animate__body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 18px 18px;
+}
+
+/* phones: the preview stays in view at the top while the settings scroll
+   under it, so a handle or a speed shows its effect right away */
+.animate__preview {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 -18px;
+  padding: 4px 18px 10px;
+  background: var(--glass-fill-solid);
+  box-shadow: 0 1px 0 var(--color-separator), 0 10px 14px -12px rgba(6, 10, 20, 0.6);
+}
+
+.animate__settings > .animate__heading:first-child {
+  margin-top: 14px;
+}
+
+/* very short screens: a smaller preview that scrolls with everything */
+@media (max-height: 599px) {
+  .animate__preview {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+/* wide screens: two columns. the preview (left) stays put while the
+   settings (right) are adjusted */
+@media (min-width: 860px) and (min-height: 560px) {
+  .animate {
+    width: min(980px, calc(100vw - 2 * var(--edge-offset) - var(--safe-left) - var(--safe-right)));
+  }
+  .animate__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr);
+    align-items: start;
+    gap: 28px;
+    padding: 0 22px 22px;
+  }
+  .animate__preview {
+    margin: 0;
+    padding: 4px 0 0;
+    background: none;
+    box-shadow: none;
+  }
+  .animate__settings > .animate__heading:first-child {
+    margin-top: 4px;
+  }
+}
+
+/* the preview keeps the artwork's shape; js sizes the canvas to fit */
+.animate__stage {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  padding: 10px;
+  border-radius: 18px;
+  background: rgba(10, 14, 24, 0.5);
+}
+
+.animate__canvas {
+  display: block;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(223, 231, 244, 0.14), 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.animate__canvas[data-transparent="true"] {
+  background: var(--checker);
+}
+
+.animate__playbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.animate__play {
+  width: 56px;
+  height: 56px;
+  flex: none;
+}
+
+.animate__progress {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(223, 231, 244, 0.14);
+  overflow: hidden;
+}
+
+.animate__progress > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--color-accent);
+}
+
+.animate__time {
+  flex: none;
+  min-width: 6.5em;
+  text-align: right;
+  font-family: var(--font-family-numeric);
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
+}
+
+.animate__heading {
+  margin: 18px 2px 8px;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
+/* choose your moments: a line of moments, a band, two big handles */
+.anim-range {
+  position: relative;
+  height: 56px;
+  margin: 0 22px;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.anim-range::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: rgba(223, 231, 244, 0.12);
+}
+
+.anim-range__ticks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.anim-range__band {
+  position: absolute;
+  top: 50%;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 7px;
+  background: rgba(139, 205, 242, 0.28);
+  box-shadow: inset 0 0 0 1.5px rgba(139, 205, 242, 0.7);
+  pointer-events: none;
+}
+
+/* a handle is a big invisible target around a visible tab */
+.anim-range__handle {
+  position: absolute;
+  top: 0;
+  width: 44px;
+  height: 56px;
+  margin-left: -22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.anim-range__handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 34px;
+  margin: -17px 0 0 -9px;
+  border-radius: 9px;
+  background: #F4F8FD;
+  box-shadow: 0 0 0 2.5px var(--color-accent), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.anim-range__handle::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  margin: -7px 0 0 -1px;
+  border-radius: 1px;
+  background: var(--color-accent);
+}
+
+.anim-range__handle[data-active="true"]::after {
+  box-shadow: 0 0 0 4px var(--color-accent), 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.animate__ends {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.animate__end {
+  display: grid;
+  gap: 2px;
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.animate__end + .animate__end {
+  text-align: right;
+}
+
+.animate__end-label {
+  color: var(--color-ink-muted);
+}
+
+.animate__end-text {
+  font-weight: var(--font-weight-bold);
+}
+
+.animate__note,
+.animate__hint {
+  margin: 8px 2px 0;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.animate__note {
+  color: var(--color-ink);
+}
+
+.animate__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.animate__duration {
+  font-size: var(--font-size-small);
+  color: var(--color-ink-muted);
+}
+
+.animate__formats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.format-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--color-fill-subtle);
+  box-shadow: inset 0 0 0 1px rgba(223, 231, 244, 0.1);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.format-card[aria-checked="true"] {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 2px var(--color-accent-line);
+}
+
+.format-card[aria-checked="true"] .format-card__name::after {
+  content: ' ✓';
+  color: var(--color-accent);
+}
+
+.format-card[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.format-card__name {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.format-card__note {
+  font-size: var(--font-size-small);
+  color: var(--color-ink);
+}
+
+.format-card__detail {
+  font-size: 0.75rem;
+  color: var(--color-ink-muted);
+}
+
+.animate__options {
+  margin-top: 12px;
+}
+
+.animate__options[hidden] {
+  display: none;
+}
+
+.animate__swatches {
+  display: flex;
+  gap: 12px;
+  margin: 10px 2px 4px;
+}
+
+.swatch[aria-checked="true"] {
+  box-shadow:
+    inset 0 0 0 1px rgba(223, 231, 244, 0.18),
+    0 0 0 2.5px var(--navy-panel),
+    0 0 0 4.5px var(--color-ink);
+}
+
+.animate__swatches .swatch {
+  width: 40px;
+  height: 40px;
+}
+
+.animate__export {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.animate__go {
+  height: 54px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--font-size-large);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.animate__go[aria-disabled="true"] {
+  background: var(--color-fill);
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+.animate__job,
+.animate__result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.animate__job[hidden],
+.animate__result[hidden],
+.animate__go[hidden] {
+  display: none;
+}
+
+.animate__bar {
+  flex: 1 1 auto;
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(223, 231, 244, 0.14);
+  overflow: hidden;
+}
+
+.animate__bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 5px;
+  background: var(--color-accent);
+  transition: width 120ms linear;
+}
+
+.animate__cancel,
+.animate__share,
+.animate__download {
+  flex: none;
+  height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill);
+  color: var(--color-ink);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.animate__result > button {
+  flex: 1 1 0;
+}
+
+.animate__download {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.animate__status {
+  min-height: 1.4em;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+  color: var(--color-ink);
+  text-align: center;
+}
+
+@media (max-width: 360px) {
+  /* still read aloud, just not shown */
+  .timeline__count-unit {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .timeline {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .timeline__transport {
+    gap: 14px;
+  }
+  .choices.timeline__speeds > button {
+    min-width: 36px;
+    padding: 0 5px;
+  }
+  .animate__formats {
+    grid-template-columns: 1fr;
+  }
+  .format-card {
+    min-height: 0;
+  }
+}
+
+/* 9b. the speech bubble (0.0.6)
+   ========================================================================== */
+
+/* a roomy, rounded bubble beside the selection. js sets left/top,
+   data-side (where the bubble sits: right, left, below, above) and
+   --tail-x / --tail-y (where its pointer meets the edge facing the
+   selection). it grows out of its pointer. */
+.bubble {
+  top: 0;
+  left: 0;
+  width: min(232px, calc(100vw - 2 * var(--edge-offset)));
+  padding: 8px;
+  border-radius: 24px;
+  pointer-events: auto;
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: var(--tail-x, 50%) var(--tail-y, 50%);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.bubble[data-side="right"] { transform-origin: 0 var(--tail-y, 50%); }
+.bubble[data-side="left"] { transform-origin: 100% var(--tail-y, 50%); }
+.bubble[data-side="below"] { transform-origin: var(--tail-x, 50%) 0; }
+.bubble[data-side="above"] { transform-origin: var(--tail-x, 50%) 100%; }
+
+.bubble.is-open {
+  opacity: 1;
+  transform: none;
+}
+
+.bubble__body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+}
+
+.bubble {
+  display: flex;
+  flex-direction: column;
+}
+
+.bubble__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* the pointer: a small, softly rounded diamond half tucked under the edge */
+.bubble__tail {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--glass-fill-strong);
+  box-shadow: var(--glass-edge);
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.bubble[data-side="right"] .bubble__tail { left: 0; top: var(--tail-y); }
+.bubble[data-side="left"] .bubble__tail { left: 100%; top: var(--tail-y); }
+.bubble[data-side="below"] .bubble__tail { left: var(--tail-x); top: 0; }
+.bubble[data-side="above"] .bubble__tail { left: var(--tail-x); top: 100%; }
+
+.bubble__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 4px 0;
+}
+
+.bubble__back {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bubble__back .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.bubble__title {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-label);
+  color: var(--color-ink-muted);
+}
+
+.bubble__list {
+  display: grid;
+  gap: 2px;
+}
+
+/* one action: its scene, then plain words */
+.bubble__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 10px 6px 6px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fade) ease, transform var(--duration-press) var(--ease-out);
+}
+
+.bubble__item:active {
+  background: var(--color-fill);
+  transform: scale(0.98);
+}
+
+.bubble__label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bubble__more {
+  width: 16px;
+  height: 16px;
+  color: var(--color-ink-muted);
+}
+
+.bubble__item--delete .bubble__label {
+  color: var(--color-danger);
+}
+
+/* line up: six small tiles, three by two, each scene above its words */
+.bubble__list--tiles {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.bubble__list--tiles .bubble__item {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 76px;
+  padding: 6px 2px;
+  font-size: 12px;
+  text-align: center;
 }
 
 @media (hover: hover) {
-  .menu-button:hover {
+  .bubble__item:hover,
+  .bubble__back:hover {
     background: var(--color-fill-subtle);
   }
+}
+
+.bubble__item:focus-visible,
+.bubble__back:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+/* the scenes: emoji placed in a 56 × 40 box, with a few drawn marks */
+.art {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 56px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--color-fill-subtle);
+  overflow: hidden;
+}
+
+.art i {
+  position: absolute;
+  font-style: normal;
+  font-family: var(--font-family-emoji);
+  line-height: 1;
+}
+
+.art b {
+  position: absolute;
+  display: block;
+}
+
+.art__sym {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+}
+
+.art__vdash { border-left: 1.5px dashed var(--color-accent); }
+.art__hdash { border-top: 1.5px dashed var(--color-accent); }
+.art__vguide { border-left: 1.5px solid var(--color-accent); opacity: 0.8; }
+.art__hguide { border-top: 1.5px solid var(--color-accent); opacity: 0.8; }
+.art__tick { border-top: 2px solid var(--color-accent); border-radius: 1px; }
+.art__vtick { border-left: 2px solid var(--color-accent); border-radius: 1px; }
+.art__box { border: 1.5px dashed var(--color-ink-faint); border-radius: 8px; }
+
+/* the bubble button at the selection's corner (always reachable, even when
+   other emoji cover the selection). js places it. */
+.bubble-trigger {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--color-ink);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* a generous touch target around the small visible button */
+.bubble-trigger::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.bubble-trigger svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.bubble-trigger .dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.bubble-trigger[aria-expanded="true"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.bubble-trigger:active {
+  transform: scale(0.92);
 }
 
 
@@ -2223,7 +3446,7 @@ body[data-loading="true"] .controls {
   height: var(--mini-h, 22px);
   border-radius: 3px;
   background: var(--mini-bg, #000000);
-  box-shadow: 0 0 0 1.5px rgba(29, 29, 31, 0.55), 0 1px 2px rgba(15, 20, 25, 0.2);
+  box-shadow: 0 0 0 1.5px rgba(223, 231, 244, 0.5), 0 1px 2px rgba(6, 10, 20, 0.3);
   opacity: 0;
   transform: scale(0.4);
 }
@@ -2298,6 +3521,137 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   transform: none;
 }
 
+/* delete all emoji, and erasing the whole project: apart from the
+   everyday controls, quieter, each with its own confirmation */
+.erase {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-separator);
+}
+
+.erase__option {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.erase__option:hover,
+.erase__option[aria-expanded="true"] {
+  background: var(--color-fill-subtle);
+}
+
+.erase__option[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.erase__icon {
+  font-family: var(--font-family-emoji);
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+}
+
+.erase__text {
+  display: grid;
+  gap: 1px;
+}
+
+.erase__name {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+}
+
+.erase__option[data-erase="everything"] .erase__name {
+  color: var(--color-danger);
+}
+
+.erase__note {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
+.erase__confirm {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--color-fill-subtle);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 97, 0.28);
+}
+
+.erase__confirm[hidden] {
+  display: none;
+}
+
+.erase__title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.3;
+}
+
+.erase__details {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+.erase__details p,
+.erase__details ul {
+  margin: 0;
+}
+
+.erase__details ul {
+  padding-left: 18px;
+  color: var(--color-ink);
+}
+
+.erase__buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.erase__cancel,
+.erase__go {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.erase__cancel {
+  background: var(--color-fill);
+  color: var(--color-ink);
+}
+
+.erase__go {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
 /* segmented control for aspect ratio presets */
 .segmented {
   display: grid;
@@ -2322,10 +3676,10 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 }
 
 .segmented__item[aria-pressed="true"] {
-  background: var(--color-canvas);
+  background: var(--color-surface);
   color: var(--color-ink);
   font-weight: var(--font-weight-bold);
-  box-shadow: 0 1px 3px rgba(15, 20, 25, 0.1), 0 0 0 0.5px rgba(29, 29, 31, 0.06);
+  box-shadow: 0 1px 3px rgba(6, 10, 20, 0.25), 0 0 0 0.5px rgba(223, 231, 244, 0.08);
 }
 
 /* background colors: simple swatches and a color wheel for anything else */
@@ -2345,7 +3699,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   border: 0;
   border-radius: 50%;
   background: var(--swatch);
-  box-shadow: inset 0 0 0 1px rgba(29, 29, 31, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(223, 231, 244, 0.18);
   cursor: pointer;
   touch-action: manipulation;
   transition: transform var(--duration-press) ease, box-shadow var(--duration-fade) ease;
@@ -2358,14 +3712,14 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 /* the chosen color gets a ring with a gap, like a selected story color */
 .swatch[aria-pressed="true"] {
   box-shadow:
-    inset 0 0 0 1px rgba(29, 29, 31, 0.14),
-    0 0 0 2.5px var(--color-canvas),
+    inset 0 0 0 1px rgba(223, 231, 244, 0.18),
+    0 0 0 2.5px var(--navy-panel),
     0 0 0 4.5px var(--color-ink);
 }
 
 /* transparent: the checkerboard that means "no background" */
 .swatch--transparent {
-  background: repeating-conic-gradient(#D6D7DA 0% 25%, #FFFFFF 0% 50%) 0 0 / 10px 10px;
+  background: repeating-conic-gradient(#C9D0DC 0% 25%, #EEF1F6 0% 50%) 0 0 / 10px 10px;
 }
 
 .swatch--wheel {
@@ -2460,7 +3814,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   color: var(--color-on-accent);
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-bold);
-  box-shadow: inset 0 -1.5px 0 rgba(0, 0, 0, 0.08), 0 2px 6px rgba(245, 197, 24, 0.35);
+  box-shadow: inset 0 -1.5px 0 rgba(0, 0, 0, 0.08), 0 2px 6px rgba(114, 158, 228, 0.35);
   cursor: pointer;
   touch-action: manipulation;
   transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fade) ease;
@@ -2474,43 +3828,6 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 
 /* 11. tools drop-down, caption, and toast
    ========================================================================== */
-
-/* the button inside the tab that the glass shape grows out to the left of
-   the toolbox while placing (showing the current emoji). js sets
-   --drop-right and top so it sits in the middle of the tab. */
-.tools-drop {
-  position: absolute;
-  z-index: 1;
-  top: var(--control-size);
-  right: var(--drop-right, 0px);
-  width: calc(var(--tool-size) + 8px);
-  height: calc(var(--tool-size) + 6px);
-  display: grid;
-  place-items: start center;
-}
-
-.tools-drop .tool-button {
-  opacity: 0;
-  transform: translateX(10px) scale(0.85);
-  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
-}
-
-.tools-drop.is-open .tool-button {
-  transition-delay: 90ms;
-}
-
-.tools-drop.is-open .tool-button {
-  opacity: 1;
-  transform: none;
-}
-
-.tools-drop.is-open .tool-button[aria-disabled="true"] {
-  opacity: 0.3;
-}
-
-.tools-drop .tool-button:active {
-  transform: scale(0.9);
-}
 
 /* names the tapped button right next to it, then fades. js sets left/top. */
 .caption {
@@ -2536,6 +3853,368 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 .caption.is-open {
   opacity: 1;
   transform: none;
+}
+
+/* adjusting (0.0.6): a drawing, repeat or reflection waiting to be kept.
+   it sits above the timeline, in place of the placing bar, and never covers
+   more than the lower part of the screen (its controls scroll if needed) */
+.control-bar--adjust {
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+.adjust {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 2 * var(--edge-offset)));
+  max-height: calc(var(--view-height) * 0.5 - var(--safe-bottom));
+  padding: 12px 12px 10px;
+  border-radius: 24px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  transition: opacity var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.control-bar--adjust.is-open .adjust {
+  opacity: 1;
+  transform: none;
+}
+
+.adjust__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.adjust__title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-ink);
+}
+
+.adjust__hint {
+  margin: -2px 2px 0;
+  font-size: var(--font-size-small);
+  line-height: 1.3;
+  color: var(--color-ink-muted);
+}
+
+.adjust__hint:empty {
+  display: none;
+}
+
+.adjust__controls {
+  display: grid;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* a number, on one row: its words and value, then − slider + */
+.adjust-range {
+  display: grid;
+  grid-template-columns: minmax(64px, 84px) 32px 1fr 32px;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 40px;
+}
+
+.adjust-range__label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 4px;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.15;
+  color: var(--color-ink-muted);
+}
+
+.adjust-range__value {
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.adjust-range__value:empty {
+  display: none;
+}
+
+.adjust-step {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-fill);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 18px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.adjust-step:active {
+  background: var(--color-fill-pressed);
+}
+
+.adjust-range input[type="range"] {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--color-accent);
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+
+.adjust-range input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-fill-pressed);
+}
+
+.adjust-range input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-fill-pressed);
+}
+
+.adjust-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  box-shadow: 0 1px 4px rgba(6, 10, 20, 0.45);
+}
+
+.adjust-range input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-ink);
+  box-shadow: 0 1px 4px rgba(6, 10, 20, 0.45);
+}
+
+/* a choice between two or three ways, each with its own small scene */
+.adjust-choice {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+
+.adjust-choice button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 6px 8px 6px 6px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--color-fill-subtle);
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.adjust-choice button[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.adjust__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.adjust__actions button {
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.adjust__cancel {
+  background: var(--color-fill);
+  color: var(--color-ink);
+}
+
+.adjust__keep {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.adjust button:focus-visible,
+.adjust input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* while adjusting, the placing bar steps aside */
+body[data-preview="true"] .control-bar--placer {
+  visibility: hidden;
+}
+
+/* placing (0.0.6): a compact bar above the timeline while an emoji is
+   being placed. the emoji is a switch: lit with the primary blue (a soft,
+   breathing ring) while taps place it, dimmed while taps select instead.
+   change opens the picker; done finishes. */
+.control-bar--placer {
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+.placer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--control-size);
+  padding: 4px;
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+  transition:
+    opacity var(--duration-fade) ease,
+    transform var(--duration-morph) var(--ease-spring);
+}
+
+.control-bar--placer.is-open .placer {
+  opacity: 1;
+  transform: none;
+}
+
+.placer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fade) ease, color var(--duration-fade) ease, box-shadow var(--duration-fade) ease, transform var(--duration-press) var(--ease-out);
+}
+
+.placer button:active {
+  transform: scale(0.95);
+}
+
+.placer__toggle {
+  min-width: 124px;
+  padding: 0 14px 0 6px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  animation: placer-breathe 2.4s ease-in-out infinite;
+}
+
+.placer__emoji {
+  width: 30px;
+  font-size: 24px;
+  transition: opacity var(--duration-fade) ease, filter var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+}
+
+.placer__change {
+  padding: 0 12px;
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.placer__change .sym {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
+
+.placer__done {
+  padding: 0 16px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* the narrowest phones: change keeps only its ⇄ (its name stays for
+   screen readers), so "place anywhere" fits */
+@media (max-width: 359px) {
+  .placer__change span {
+    display: none;
+  }
+  .placer__change {
+    padding: 0 10px;
+  }
+}
+
+/* place & move: lit, but still (it breathes only in place anywhere, where
+   every tap places) */
+.placer[data-state="move"] .placer__toggle {
+  animation: none;
+}
+
+/* selecting for a moment (drawing): the emoji waits, dimmed, until tapped again */
+.placer[data-state="selecting"] .placer__toggle {
+  background: var(--color-fill-subtle);
+  color: var(--color-ink-muted);
+  box-shadow: inset 0 0 0 1px var(--color-separator);
+  animation: none;
+}
+
+.placer[data-state="selecting"] .placer__emoji {
+  opacity: 0.5;
+  filter: grayscale(0.7);
+  transform: scale(0.88);
+}
+
+@keyframes placer-breathe {
+  0%, 100% { box-shadow: inset 0 0 0 1.5px var(--color-accent), 0 0 0 0 rgba(139, 205, 242, 0); }
+  50% { box-shadow: inset 0 0 0 1.5px var(--color-accent), 0 0 0 4px rgba(139, 205, 242, 0.14); }
+}
+
+@media (hover: hover) {
+  .placer__change:hover {
+    background: var(--color-fill-subtle);
+  }
+
+  .placer__done:hover {
+    background: var(--color-accent-pressed);
+  }
+}
+
+.placer button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* toasts go above the placing bar while it is there */
+body[data-placing="true"] .control-bar--toast {
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--control-size) + 2 * var(--space-3));
 }
 
 .control-bar--toast {
@@ -2574,9 +4253,11 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   left: calc(var(--safe-left) + var(--space-2));
   right: calc(var(--safe-right) + var(--space-2));
   bottom: calc(var(--safe-bottom) + var(--space-2));
-  max-width: 560px;
+  max-width: 600px;
   margin: 0 auto;
   height: var(--sheet-height-compact);
+  /* never taller than what is visible above the keyboard */
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - var(--space-2) - var(--space-3));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2599,10 +4280,60 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   outline: none;
 }
 
+/* dragging the grabber: the sheet follows the finger */
+.picker.is-dragging {
+  transition: none;
+}
+
+.picker__top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.picker__top .picker__search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.picker__close {
+  margin-right: -4px;
+}
+
+/* wide screens: the library stands beside the artwork instead of over it,
+   under the top controls and above the timeline, and the view slides the
+   canvas into the space left of it (js) */
+@media (min-width: 900px) and (min-height: 560px) {
+  .picker,
+  .picker[data-size="expanded"] {
+    left: auto;
+    right: calc(var(--safe-right) + var(--edge-offset));
+    top: calc(var(--safe-top) + var(--edge-offset) + var(--control-size) + var(--space-3));
+    bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+    width: min(400px, 38vw);
+    max-width: none;
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border-radius: 26px;
+    transform: translateX(calc(100% + var(--safe-right) + 24px));
+  }
+  .picker.is-open {
+    transform: none;
+  }
+  .picker .picker__grabber {
+    display: none;
+  }
+  .picker .picker__header {
+    padding-top: var(--space-2);
+  }
+}
+
 .picker__header {
   flex: none;
   display: grid;
-  padding: 0 var(--space-2) 6px;
+  gap: 8px;
+  padding: 0 var(--space-2) 8px;
   touch-action: none;
 }
 
@@ -2627,37 +4358,27 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   opacity: 0.6;
 }
 
-/* search and categories share one row so the grid keeps most of the space */
-.picker__bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
+/* search, full width: always one tap away */
 .picker__search-field {
-  flex: 0 0 auto;
   position: relative;
   display: flex;
   align-items: center;
-  width: 118px;
-  height: 40px;
+  height: 42px;
   border-radius: var(--radius-capsule);
   background: var(--color-fill);
   cursor: text;
-  transition: width var(--duration-morph) var(--ease-spring), box-shadow var(--duration-fade) ease;
+  transition: box-shadow var(--duration-fade) ease;
 }
 
 .picker__search-field:focus-within {
-  width: 168px;
   box-shadow: inset 0 0 0 1.5px var(--color-focus);
 }
 
 .picker__search-icon {
   position: absolute;
-  left: 11px;
-  width: 16px;
-  height: 16px;
+  left: 13px;
+  width: 17px;
+  height: 17px;
   color: var(--color-ink-muted);
   pointer-events: none;
 }
@@ -2665,7 +4386,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 .picker__search {
   width: 100%;
   height: 100%;
-  padding: 0 12px 0 33px;
+  padding: 0 14px 0 38px;
   border: 0;
   border-radius: var(--radius-capsule);
   background: transparent;
@@ -2687,24 +4408,145 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   -webkit-appearance: none;
 }
 
+/* the six ways in: rounded tabs. they scroll sideways when the screen is
+   too narrow for all six rather than shrinking */
+.picker__tabs,
+.picker__strip,
 .picker__categories {
-  flex: 1 1 auto;
-  min-width: 0;
   display: flex;
-  gap: 2px;
+  gap: 6px;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
   touch-action: pan-x;
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 
+.picker__tabs::-webkit-scrollbar,
+.picker__strip::-webkit-scrollbar,
 .picker__categories::-webkit-scrollbar {
   display: none;
 }
 
+.picker__strip[hidden],
+.picker__categories[hidden] {
+  display: none;
+}
+
+.picker__tab {
+  flex: none;
+  height: 38px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--duration-fade) ease, color var(--duration-fade) ease;
+}
+
+.picker__tab--icon {
+  padding: 0 8px;
+  font-family: var(--font-family-emoji);
+  font-size: 18px;
+}
+
+.picker__tab--icon span {
+  opacity: 0.6;
+  transition: opacity var(--duration-fade) ease;
+}
+
+/* the open one: filled, and underlined, so it never depends on color */
+.picker__tab[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+  box-shadow: inset 0 -2.5px 0 var(--color-accent);
+}
+
+.picker__tab[aria-pressed="true"] span {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .picker__tab:hover {
+    color: var(--color-ink);
+    background: var(--color-fill-subtle);
+  }
+  .picker__tab[aria-pressed="true"]:hover {
+    background: var(--color-accent-soft);
+  }
+}
+
+.picker__tab:focus-visible,
+.lib-chip:focus-visible,
+.lib-card:focus-visible,
+.lib-swatch:focus-visible,
+.lib-lucky__shuffle:focus-visible,
+.lib-lucky__today:focus-visible,
+.lib-back:focus-visible,
+.picker__emoji:focus-visible,
+.picker__category:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.picker__tabs {
+  gap: 4px;
+}
+
+/* phones on their side: search and the tabs share one row */
+@media (max-height: 480px) and (min-width: 560px) {
+  .picker__header {
+    grid-template-columns: minmax(160px, 1fr) auto;
+    align-items: center;
+  }
+  .picker__grabber,
+  .picker__strip,
+  .picker__categories {
+    grid-column: 1 / -1;
+  }
+  /* search, the tabs, then × at the far end */
+  .picker__header {
+    grid-template-columns: minmax(160px, 1fr) auto auto;
+  }
+  .picker__top {
+    display: contents;
+  }
+  .picker__top .picker__search-field {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .picker__header .picker__tabs {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .picker__close {
+    grid-column: 3;
+    grid-row: 2;
+  }
+}
+
+/* the narrowest phones: the last tab peeks out under a soft fade */
+@media (max-width: 359px) {
+  .picker__tabs {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+}
+
+.picker__categories {
+  gap: 2px;
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+
 .picker__category {
+  flex: none;
   width: 40px;
   height: 40px;
 }
@@ -2717,12 +4559,84 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 }
 
 .picker__category[aria-current="true"] {
-  background: var(--color-fill);
+  background: var(--color-accent-soft);
 }
 
 .picker__category[aria-current="true"] .emoji-icon {
   opacity: 1;
   filter: none;
+}
+
+/* the strip: colors or forms, to switch without going back */
+.lib-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 13px 0 6px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill-subtle);
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.lib-chip--back {
+  width: 40px;
+  padding: 0;
+  justify-content: center;
+  color: var(--color-ink);
+}
+
+.lib-chip .icon,
+.lib-back .icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lib-chip[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.lib-chip__dot {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+/* the active color also gets a check, not only a ring */
+.lib-chip[aria-pressed="true"] .lib-chip__dot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 6px;
+  height: 11px;
+  border: solid #FFFFFF;
+  border-width: 0 2.5px 2.5px 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+  filter: drop-shadow(0 0 1.5px rgba(6, 10, 20, 0.8));
+}
+
+.lib-chip__dot[data-tone="white"]::after,
+.lib-chip__dot[data-tone="yellow"]::after {
+  border-color: #171F30 !important;
+  filter: none !important;
 }
 
 .picker__grid {
@@ -2748,7 +4662,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--letter-spacing-label);
   color: var(--color-ink-muted);
-  background: linear-gradient(rgba(245, 245, 247, 0.96) 75%, rgba(245, 245, 247, 0));
+  background: linear-gradient(rgba(35, 46, 67, 0.97) 75%, rgba(35, 46, 67, 0));
 }
 
 .picker__items {
@@ -2785,23 +4699,324 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   pointer-events: none;
 }
 
-.picker__section[data-category="recents"][data-empty="true"] {
+/* the library's own places (explore, color, form, favorites, recents,
+   search results) */
+.picker__view {
+  padding-top: 4px;
+}
+
+.picker__view[hidden],
+.picker__all[hidden] {
   display: none;
 }
 
-/* no favorites yet: just the one hint line, no heading */
-.picker__section[data-category="favorites"][data-empty="true"] .picker__section-title {
-  display: none;
+.lib-intro {
+  padding: 12px 8px 10px;
 }
 
-.picker__section[data-category="favorites"][data-empty="true"] .picker__hint {
-  padding: 8px 8px 6px;
+.lib-intro__title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+  color: var(--color-ink);
+}
+
+.lib-intro__note {
+  margin: 4px 0 0;
+  font-size: var(--font-size-small);
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+/* a collection: a small composition of its own emoji, then its name */
+.lib-card {
+  --tint: 139, 205, 242;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 30% 20%, rgba(var(--tint), 0.22), transparent 70%),
+    var(--color-fill-subtle);
+  box-shadow: inset 0 0 0 1px rgba(var(--tint), 0.16);
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fade) ease;
+}
+
+.lib-card:active,
+.lib-swatch:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .lib-card:hover {
+    box-shadow: inset 0 0 0 1.5px rgba(var(--tint), 0.5);
+  }
+  .lib-swatch:hover {
+    background: var(--color-fill);
+  }
+}
+
+.lib-art {
+  position: relative;
+  display: block;
+  flex: none;
+  height: 86px;
+  pointer-events: none;
+}
+
+.lib-art__item {
+  position: absolute;
+  font-family: var(--font-family-emoji);
+  line-height: 1;
+  filter: drop-shadow(0 3px 6px rgba(6, 10, 20, 0.35));
+}
+
+.lib-card__text {
+  display: grid;
+  gap: 2px;
+  padding: 0 14px 13px;
+}
+
+.lib-card__name {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+}
+
+.lib-card__note {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
+.lib-card--featured {
+  margin: 0 2px 10px;
+  width: calc(100% - 4px);
+  border-radius: 26px;
+}
+
+.lib-card--featured .lib-art {
+  align-self: center;
+  width: min(100%, 440px);
+  height: 150px;
+}
+
+.lib-card--featured .lib-card__name {
+  font-size: 19px;
+}
+
+.lib-card--featured .lib-card__text {
+  padding: 0 18px 16px;
+}
+
+@media (max-height: 480px) and (min-width: 560px) {
+  .lib-card--featured .lib-art {
+    height: 96px;
+  }
+}
+
+/* 🎲 lucky draw: the dice on top of today's mix, then an invitation */
+.lib-card__badge {
+  justify-self: start;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.16);
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.4;
+}
+
+.lib-lucky__which {
+  margin: 0;
+  padding: 0 8px 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+.lib-lucky__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 6px 12px;
+}
+
+.lib-lucky__shuffle,
+.lib-lucky__today {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.lib-lucky__shuffle {
+  background: var(--color-accent);
+  color: var(--color-on-accent, #171F30);
+}
+
+.lib-lucky__shuffle > span:first-child {
+  font-family: var(--font-family-emoji);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.lib-lucky__today {
+  background: var(--color-fill);
+  color: var(--color-ink);
+}
+
+.lib-lucky__shuffle:active,
+.lib-lucky__today:active {
+  transform: scale(0.96);
+}
+
+.lib-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0 2px 6px;
+}
+
+/* every third card spans both columns on phones, so the grid never looks
+   like a keyboard */
+.lib-cards .lib-card:nth-child(5n + 3) {
+  grid-column: span 2;
+}
+
+.lib-cards .lib-card:nth-child(5n + 3) .lib-art {
+  height: 74px;
+}
+
+@media (min-width: 520px) {
+  .lib-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lib-cards .lib-card:nth-child(5n + 3) {
+    grid-column: auto;
+  }
+  .lib-cards .lib-card:nth-child(5n + 3) .lib-art {
+    height: 86px;
+  }
+}
+
+/* an opened collection, color or form */
+.lib-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 6px;
+}
+
+.lib-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 12px 0 6px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--color-fill);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.lib-head__text {
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.lib-head__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+  color: var(--color-ink);
+}
+
+.lib-head__note {
+  margin: 1px 0 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+
+/* color: big swatches, each with its name and three of its emoji */
+.lib-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  padding: 0 2px 8px;
+}
+
+.lib-swatch {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 12px 4px 10px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--color-fill-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fade) ease;
+}
+
+.lib-swatch__chip {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 2px 8px rgba(6, 10, 20, 0.3);
+}
+
+/* black and dark brown on navy: a light ring keeps the swatch visible */
+.lib-swatch__chip[data-tone="black"],
+.lib-chip__dot[data-tone="black"] {
+  box-shadow: inset 0 0 0 1.5px rgba(223, 231, 244, 0.45), 0 2px 8px rgba(6, 10, 20, 0.3);
+}
+
+.lib-swatch__label {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+}
+
+.lib-swatch__sample {
+  font-family: var(--font-family-emoji);
+  font-size: 15px;
+  letter-spacing: 1px;
+  line-height: 1;
 }
 
 .picker__hint {
   grid-column: 1 / -1;
   margin: 0;
-  padding: 6px 4px 10px;
+  padding: 6px 8px 10px;
   font-family: var(--font-family);
   font-size: 13px;
   line-height: 1.4;
@@ -2929,16 +5144,18 @@ input:focus {
   outline: none;
 }
 
+/* keyboard focus is ink, not blue: the jellyfish blues are too light to
+   stand out (3:1) against the frosted glass */
 button:focus-visible,
 a:focus-visible,
+summary:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--color-focus);
+  outline: 2px solid var(--color-ink);
   outline-offset: 2px;
 }
 
 .tools__anchor:focus-visible,
-.tools__row .tool-button:focus-visible,
-.tools-drop .tool-button:focus-visible {
+.tools__row .tool-button:focus-visible {
   outline-offset: -2px;
 }
 
@@ -2972,18 +5189,18 @@ input:focus-visible {
   }
 
   .tools__row .tool-button,
-  .tools-drop .tool-button,
-  .object-menu,
+  .bubble,
   .export-menu,
   .layers,
   .help,
   .tutorial,
-  .tutorial-invite,
+  .welcome__inner,
   .gallery,
   .branches,
   .caption,
   .canvas-panel,
   .toast,
+  .placer,
   .picker {
     transform: none !important;
   }
@@ -2993,7 +5210,9 @@ input:focus-visible {
   }
 
   .timeline__knob.is-bumped,
-  .tutorial-highlight {
+  .tutorial-highlight,
+  .placer__toggle,
+  .welcome__art span {
     animation: none;
   }
 }
@@ -3024,4 +5243,18 @@ input:focus-visible {
   .layer-row {
     height: 42px;
   }
+}
+
+/* 0.0.6 sheets stack above the open timeline and the scrim */
+.panel.branches {
+  z-index: calc(var(--z-panel) + 1);
+}
+
+.panel.animate {
+  z-index: calc(var(--z-panel) + 2);
+}
+
+/* from 💌, the animation stands alone: the timeline it borrows stays out of sight */
+body[data-animate-from="export"] .timeline {
+  visibility: hidden;
 }
