@@ -8,8 +8,9 @@
    nothing anywhere: no push, no sync, no analytics.
 
    versions: every release has its own cache, named after CACHE_VERSION.
-   change CACHE_VERSION whenever any file below changes (that change is what
-   tells browsers there is an update). the new version downloads in the
+   CACHE_VERSION is moji's release version (as in CHANGELOG.md and
+   APP_VERSION in js/main.js); change it whenever any file below changes
+   (that change is what tells browsers there is an update). the new version downloads in the
    background into its own cache and waits: the moji that is open keeps
    running on the old files, all from one version, and the new one is used
    the next time moji starts (every moji tab or the home screen app closed).
@@ -20,7 +21,7 @@
    subfolder (for example github pages).
    ========================================================================== */
 
-const CACHE_VERSION = '0.0.6-11';
+const CACHE_VERSION = '0.0.10';
 const CACHE_PREFIX = 'moji-shell-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 

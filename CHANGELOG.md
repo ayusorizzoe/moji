@@ -3,7 +3,25 @@
 all notable changes to moji are documented in this file.
 the newest revision appears first.
 
-## 0.0.6 — in progress
+## 0.0.10 — unreleased
+
+a small correction and a tidier repository. nothing changes in how moji works, and saved projects, preferences and `.moji` files are untouched.
+
+### fixed
+
+- `css/styles.css`: the emoji in the adding and drawing circle sits exactly in the centre. it was drawn 26px wide inside a 22px box shared with other emoji icons, so it spilled to the right and sat about 2px off centre.
+
+### changed
+
+- versions line up: the app version (`APP_VERSION` in `js/main.js`, written into `.moji` files as `moji 0.0.10`), this changelog and the service worker cache (`moji-shell-0.0.10`) all say 0.0.10. from now on `CACHE_VERSION` in `sw.js` is the release version. opening this version once (online) replaces the previous offline copy as usual; projects and preferences are not affected.
+- `README.md`: a shorter, public introduction: what moji is, what you can make, how to use it, storage and privacy, browsers, and credits. the detailed notes on every feature and design decision moved to the local development archive.
+- repository: only what moji needs and its public docs remain (`index.html`, `manifest.json`, `sw.js`, `css/`, `js/`, `assets/`, `README.md`, `CHANGELOG.md`, `.gitignore`). development screenshots (`docs/screenshots/`), sample exports (`docs/exports/`) and the device checklist (`docs/device-checklist.md`) moved to a local archive outside the repository, together with the regression tests. entries below that mention those paths describe where they were at the time.
+- `.gitignore`: operating system metadata (`.DS_Store`), editor files, logs and temporary files, local certificates, and generated screenshots and sample exports (`.mp4`, `.gif`, `.moji`) are kept out of future commits. the tracked `.DS_Store` is no longer tracked.
+
+## 0.0.6 to 0.0.9 — 2026-12-12 to 2026-12-13
+
+released in four steps, committed as v0.0.6 (5a0b10a), v0.0.7 (318b340), v0.0.8 (4900a69) and v0.0.9 (3958656). they were developed as one release, so their changes are recorded together below; moji itself reported 0.0.6 throughout, with service worker caches `0.0.6-6` to `0.0.6-11`.
+
 
 an invitation to play: a first-time welcome that shows what moji is before any tools, a jellyfish-inspired look, a three-moment intro on the real canvas in the words of the input in use, and a shorter help. then a better phone experience: the screen used fully, panels above the on-screen keyboard, safer gestures, and moji as an optional home screen app that also works offline. then a midnight blue identity, and emoji that become material: pick one and keep placing it. and finally creative tools: drawing with emoji, repeat, reflections, lining up and spacing, all reached from a roomy speech bubble beside the selection. then an emoji library to browse by collection and color, with a daily lucky draw. and time: a calmer timeline, branches with pictures, and animations as real mp4 videos or gifs, made on the device. everything stays on the device: no accounts, no tracking, no uploads.
 

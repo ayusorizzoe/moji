@@ -4344,7 +4344,10 @@ body[data-preview="true"] .control-bar--placer {
     var(--shadow-float);
 }
 
+/* as wide as the emoji itself (the shared .emoji-icon box is narrower, so
+   a 26px emoji spilled out to the right and sat off centre) */
 .placer__emoji {
+  width: auto;
   font-size: 26px;
   line-height: 1;
 }

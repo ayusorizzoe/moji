@@ -6882,6 +6882,8 @@
      blank project; import reads a .moji backup the user picks.
      ======================================================================== */
 
+  // the release version: matches CHANGELOG.md and CACHE_VERSION in sw.js
+  const APP_VERSION = '0.0.10';
   const BACKUP_FORMAT = 'moji-project';
   const BACKUP_VERSION = 1;
   const BACKUP_MAX_BYTES = 50 * 1024 * 1024;
@@ -7321,7 +7323,7 @@
     const backup = {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
-      app: 'moji 0.0.6',
+      app: `moji ${APP_VERSION}`,
       exportedAt: new Date().toISOString(),
       name,
       project: JSON.parse(H.serialize(project, doc)),
