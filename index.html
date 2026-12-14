@@ -36,7 +36,6 @@
     <symbol id="sym-undo" viewBox="0 0 24 24"><path d="M8.5 5 4 9.5 8.5 14"/><path d="M4.5 9.5h9.25a5.75 5.75 0 0 1 0 11.5H10"/></symbol>
     <symbol id="sym-redo" viewBox="0 0 24 24"><path d="M15.5 5 20 9.5 15.5 14"/><path d="M19.5 9.5h-9.25a5.75 5.75 0 0 0 0 11.5H14"/></symbol>
     <symbol id="sym-draw" viewBox="0 0 24 24"><path d="M3.5 17.5c2.5-6 5.5-9 8-7.5s.5 6 3 6.5 3.5-4 6-8"/><circle cx="3.5" cy="17.5" r="0.6"/><circle cx="20.5" cy="8.5" r="0.6"/></symbol>
-    <symbol id="sym-swap" viewBox="0 0 24 24"><path d="M16 3.5 19.5 7 16 10.5"/><path d="M19 7H6.5"/><path d="M8 13.5 4.5 17 8 20.5"/><path d="M5 17h12.5"/></symbol>
   </svg>
   <h1 class="visually-hidden">moji</h1>
 
@@ -153,21 +152,17 @@
       </section>
     </div>
 
-    <!-- placing (0.0.6): while an emoji is being placed, a small bar above
-         the timeline shows it. the emoji switches between place & move and
-         place anywhere (drawing: drawing and selecting), change opens the
-         picker, done finishes -->
+    <!-- adding and drawing (0.0.6): two small circles near the bottom
+         while a creative tool is in use. the emoji (lit blue) opens the
+         picker to change it; × ends the tool. both disappear when it ends -->
     <div class="control-bar control-bar--placer" hidden>
-      <div class="glass placer" role="toolbar" aria-label="placing" data-state="placing">
-        <button class="placer__toggle" type="button" data-placer="toggle" aria-label="place emoji" aria-pressed="true">
+      <div class="placer" role="toolbar" aria-label="adding">
+        <button class="glass placer__change" type="button" data-placer="change" aria-label="change emoji">
           <span class="placer__emoji emoji-icon" aria-hidden="true"></span>
-          <span class="placer__state" aria-hidden="true">placing</span>
         </button>
-        <button class="placer__change" type="button" data-placer="change" aria-label="change emoji">
-          <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-swap"/></svg>
-          <span aria-hidden="true">change</span>
+        <button class="glass placer__done" type="button" data-placer="done" aria-label="stop adding">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg>
         </button>
-        <button class="placer__done" type="button" data-placer="done">done</button>
       </div>
     </div>
 
@@ -479,20 +474,20 @@
       <button class="help__tour" type="button" data-help="tour">✨ show me around</button>
       <details class="help__section" name="help">
         <summary><span class="help__icon" aria-hidden="true"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg></span><span class="help__name">add and edit</span><span class="help__gist">place, move, resize, rotate</span></summary>
-        <p class="only-touch">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then tap empty space to place it, ready to drag, pinch or twist. drag any emoji to move it, tap one to select it. with something selected, a tap on empty space just deselects it; the next one places again.</p>
-        <p class="only-mouse">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then click empty space to place it, ready to drag or resize. drag any emoji to move it, click one to select it. with something selected, a click on empty space just deselects it; the next one places again.</p>
-        <p>the bar above the timeline shows the emoji you’re placing. tap it to switch between place &amp; move and place anywhere (every tap places straight away, even on top of other emoji); change picks another emoji; done finishes<span class="only-mouse"> (or esc)</span>.</p>
+        <p class="only-touch">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then tap empty space to place it, and again for more. tap or drag any emoji and adding stops by itself: that emoji is selected or moves, ready to pinch or twist. after that, a tap on empty space just deselects.</p>
+        <p class="only-mouse">🎨 → <svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-plus"/></svg>, pick an emoji, then click empty space to place it, and again for more. click or drag any emoji and adding stops by itself: that emoji is selected or moves, ready to resize or rotate. after that, a click on empty space just deselects.</p>
+        <p>while adding, the emoji you’re using glows in a small circle at the bottom: <span class="only-touch">tap</span><span class="only-mouse">click</span> it to pick another, or × to stop<span class="only-mouse"> (or esc)</span>. to overlap emoji, place them close by and drag one onto another.</p>
         <p>the emoji library: explore little collections and 🎲 lucky draw (a fresh mix of 8 every day; 🎲 shuffle for another), browse by color or all of them, or keep ⭐ favorites and 🕘 recently used close.</p>
-        <p class="only-touch">drag to move; pinch to resize, twist to rotate. double-tap empty space to add another right there.</p>
-        <p class="only-mouse">drag to move; drag the corner dot to resize and the top dot to rotate. double-click empty space to add another right there.</p>
-        <p>🗑️ while you move an emoji or group, a bin appears near the bottom: let go over it to delete what you’re moving (undo brings it back where it was).</p>
+        <p class="only-touch">drag any emoji to move it (selected or not); pinch to resize, twist to rotate. drag empty space to look around. new emoji only appear while adding.</p>
+        <p class="only-mouse">drag any emoji to move it (selected or not); drag the corner dot to resize and the top dot to rotate. drag empty space to look around. new emoji only appear while adding.</p>
+        <p>🗑️ while you move an emoji or group, a bin appears at the bottom of the screen: let go over it to delete what you’re moving (undo brings it back where it was).</p>
         <p>emoji on top of each other: <span class="only-touch">hold a finger on them</span><span class="only-mouse">right-click them</span> to choose one from a list, front to back. the one you choose stays in reach under the others. in the emoji library, hold (or right-click) an emoji for ⭐ favorites. desktop: ⌘Z / ctrl+z undoes, ⇧⌘Z / ctrl+y redoes.</p>
       </details>
       <details class="help__section" name="help">
         <summary><span class="help__icon" aria-hidden="true"><svg class="sym" aria-hidden="true" focusable="false"><use href="#sym-draw"/></svg></span><span class="help__name">draw</span><span class="help__gist">a line of emoji, any shape</span></summary>
-        <p>🎨 → draw, pick an emoji (the next time it remembers), then draw on the canvas<span class="only-touch"> with a finger</span><span class="only-mouse"> by dragging</span>, over other emoji too. let go to see the emoji spread along your line.</p>
+        <p>🎨 → draw, pick an emoji (the next time it remembers), then draw on the canvas<span class="only-touch"> with a finger</span><span class="only-mouse"> by dragging</span>, over other emoji too. let go to see the emoji spread along your line. <span class="only-touch">tap</span><span class="only-mouse">click</span> an emoji (without drawing) to stop drawing and select it; × stops too.</p>
         <p>hold still at the end of a stroke to tidy it: a wobbly line, circle, oval, triangle, rectangle or star (four to ten points) straightens out (the line turns blue). anything else keeps its own shape.</p>
-        <p>then choose how many, and whether they stay upright or follow the path. keep it adds them as one group (one undo); cancel leaves the artwork as it was. two fingers still zoom and pan.</p>
+        <p>then choose how many, and whether they stay upright or follow the path. keep it adds them as one group (one undo), selected and ready to move, and drawing stops; cancel leaves the artwork as it was, and you can draw again. two fingers still zoom and pan.</p>
       </details>
       <details class="help__section" name="help">
         <summary><span class="help__icon" aria-hidden="true">💬</span><span class="help__name">emoji menu</span><span class="help__gist">the bubble beside a selection</span></summary>

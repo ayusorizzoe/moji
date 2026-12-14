@@ -20,7 +20,7 @@
    subfolder (for example github pages).
    ========================================================================== */
 
-const CACHE_VERSION = '0.0.6-8';
+const CACHE_VERSION = '0.0.6-10';
 const CACHE_PREFIX = 'moji-shell-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 

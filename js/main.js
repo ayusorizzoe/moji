@@ -54,8 +54,6 @@
   const MIN_HIT_RADIUS = 22;             // screen px, so tiny emoji stay reachable by touch
   const LONG_PRESS_MS = 420;             // hold this long on an emoji to start editing
   const CYCLE_RADIUS = 18;
-  const DOUBLE_TAP_MS = 350;             // two taps on empty space this close in time…
-  const DOUBLE_TAP_RADIUS = 24;          // …and space (screen px) place an emoji there               // screen px: repeated taps this close cycle through overlaps
   const MULTI_TAP_MS = 450;              // a second-finger tap must lift within this time
   const SELECTION_PAD = 6;               // screen px around the selection outline
   const MIN_FRAME_SIZE = 44;             // screen px: the outline never draws smaller than this
@@ -1006,11 +1004,10 @@
   }
 
   function setSelection(ids, options = {}) {
-    // selecting (from the layers panel, a paste…) pauses drawing (one tap
-    // on the bar's emoji resumes) and turns place anywhere into place &
-    // move; place & move simply selects
-    if (ids.length && mode === 'draw') suspendPlacing();
-    else if (ids.length && mode === 'place' && placing.anywhere) setPlaceAnywhere(false);
+    // selecting anything (a tap or drag on an emoji, the layers panel, a
+    // paste, a kept drawing…) ends adding or drawing: the creative tool
+    // steps aside as soon as editing begins
+    if (ids.length && mode !== 'idle') finishPlacing({ select: false });
     if (preview.kind && (ids.length !== selection.ids.size || ids.some((id) => !selection.ids.has(id)))) cancelPreview();
     selection.ids = new Set(ids);
     // every selection is fully editable (move, resize, rotate, menu); the
@@ -1456,7 +1453,7 @@
 
   function pasteClipboard() {
     if (!clipboard || clipboard.objects.length === 0) return false;
-    suspendPlacing(); // the pasted emoji are selected, so placing waits
+    finishPlacing({ select: false }); // the pasted emoji are selected: adding ends
     clipboard.pastes += 1;
     const shift = clipboard.offset * clipboard.pastes;
     const groupIds = new Map();
@@ -1842,13 +1839,18 @@
   function onStageContextMenu(event) {
     event.preventDefault();
     if (pointers.size || timeline.open || preview.kind || welcome.open) return;
-    if (mode === 'draw' || (mode === 'place' && placing.anywhere)) return;
     measureStage();
     const p = stagePoint(event);
     closePanel();
     closeLayersPanel();
     closeOverlapMenu();
     const units = unitsOf(hitTestAll(p.x, p.y));
+    // adding or drawing: a right-click on an emoji ends the tool first
+    // (on empty space it changes nothing)
+    if (mode !== 'idle') {
+      if (!units.length) return;
+      finishPlacing({ select: false });
+    }
     if (units.length > 1) openOverlapMenu(units, p.x, p.y);
     else if (units.length === 1) {
       const ids = unitIds(units[0]);
@@ -1860,24 +1862,26 @@
   /* drag to delete (0.0.6)
      ------------------------------------------------------------------------
      while an emoji or group is being moved (one finger or the mouse, not a
-     resize, turn, pinch, placement or drawing) a 🗑️ appears near the
-     bottom, above the bars there. the finger (or pointer) over it lights
-     it up; letting go there deletes what was dragged, as one undo step
+     resize, turn, pinch, placement or drawing) a 🗑️ appears low down,
+     centred, just above the bottom safe area (where the timeline pill
+     sits; the pill fades away meanwhile, the canvas never moves). the
+     finger (or pointer) over it lights it up; letting go there deletes what was dragged, as one undo step
      that brings it back where it was before the drag. moving away first,
      letting go elsewhere, or an interrupted gesture is an ordinary move.
      it only arms once the finger has been outside it, so a drag that
      starts near the bottom never deletes by accident. */
-  const TRASH_RADIUS = 46;  // px around its centre that count as over it
+  const TRASH_RADIUS = 52;  // px around its centre that count as over it
   const trash = { shown: false, armed: false, ready: false, x: 0, y: 0 };
 
   function updateTrash(pointer) {
     if (!transform) return;
     if (!trash.shown) {
+      // the visible viewport's bottom, above the safe area (and an open
+      // keyboard), by the same margin as the bottom controls
       const size = dom.trash.offsetWidth || 60;
-      let bottom = Math.min(visibleBottom(), dom.timelineBar.getBoundingClientRect().top);
-      if (!dom.placerBar.hidden) bottom = Math.min(bottom, dom.placerBar.getBoundingClientRect().top);
+      const margin = parseFloat(getComputedStyle(dom.timelineBar).bottom) - Math.max(safe.bottom, keyboardInset);
       trash.x = viewportWidth / 2;
-      trash.y = bottom - 14 - size / 2;
+      trash.y = visibleBottom() - (Number.isFinite(margin) && margin > 0 ? margin : 12) - size / 2;
       dom.trash.style.left = Math.round(trash.x - size / 2) + 'px';
       dom.trash.style.top = Math.round(trash.y - size / 2) + 'px';
       trash.shown = true;
@@ -1943,7 +1947,7 @@
   }
 
   // the space the bubble may use: inside the safe area, under the top
-  // controls and above the timeline (and the placing bar)
+  // controls and above the timeline (and the adding circles)
   function bubbleLimits() {
     const margin = 10;
     let top = safe.top + margin;
@@ -2474,7 +2478,7 @@
     discardStroke();
     if (!keep) return;
     if (done.length < 16) {
-      showCaption(usingMouse() ? 'drag to draw' : 'draw with your finger', dom.placer);
+      showCaption(usingMouse() ? 'drag to draw' : 'draw with your finger', dom.placerEmoji);
       return;
     }
     openDrawing(done);
@@ -3253,7 +3257,8 @@
         noteRecent(st.emoji);
         writeDrawEmoji(st.emoji);
         placing.lastId = objects[0].id;
-        // the drawing is selected (drawing pauses; tap ✍︎ in the bar to draw more)
+        // the drawing is selected, ready to move, resize or turn (selecting
+        // ends drawing; ✍︎ draws again with the same emoji)
         setSelection(objects.map((o) => o.id));
       },
       title: (st) => (st.shape ? `your drawing, as ${SHAPE_WORDS[st.shape]}` : 'your drawing'),
@@ -4117,44 +4122,36 @@
      ------------------------------------------------------------------------
      idle: taps select (see 7b). place: each tap places the current emoji.
 
-     placing (0.0.6) is a session: ➕ opens the picker, and choosing an
-     emoji starts placing it, in one of two ways, switched by tapping the
-     emoji in the placing bar above the timeline:
+     adding and drawing (0.0.6) are short-lived tools. ➕ (or ✍︎) and a
+     choice in the picker start one; two small circles near the bottom show
+     it: the emoji in use (lit blue; a tap opens the picker to change it,
+     and the tool carries on with the new one) and × (ends the tool).
 
-       place & move (the default): a tap on empty space places one more
-         (one undo step) and selects it; a tap on an emoji selects it as
-         usual (overlap cycling, groups, hidden and locked rules all as in
-         idle), and dragging an emoji moves it at once. handles, the 💬
-         button and the bubble work as usual and come before placing.
-       place anywhere: every tap places one more, on empty space or right
-         on top of other emoji; nothing is selected meanwhile.
+       adding: a tap on empty space places one more (one undo step each);
+         nothing is selected meanwhile. a tap or drag on an emoji ends
+         adding at once and selects or moves that emoji, as in ordinary
+         editing.
+       drawing: a stroke draws (over emoji too); a tap on an emoji ends
+         drawing and selects it. keeping a drawing ends drawing with the
+         drawing selected.
 
-     change opens the picker (the way of placing stays); done (or escape,
-     or ➕ again) finishes, keeping the selection (or selecting the last
-     emoji placed). switching, changing and finishing never write history.
-     drawing is its own session: its bar toggles drawing and selecting.
+     × (or escape, or ➕/✍︎ again) ends the tool without touching the
+     artwork. starting, changing and ending never write history.
      ======================================================================== */
 
   let mode = 'idle';
   const placing = {
-    emoji: null,   // the emoji being placed; null when no session is open
-    lastId: null,  // the most recent emoji placed in this session
-    kind: 'place', // 'place' (taps) or 'draw' (strokes, 0.0.6)
-    anywhere: false, // placing: false = place & move, true = place anywhere
+    emoji: null,   // the emoji in use; null when no tool is open
+    lastId: null,  // the most recent emoji placed with it
+    kind: 'place', // 'place' (taps) or 'draw' (strokes)
   };
 
-  // placing in the place & move way: the canvas edits as in idle, and
-  // empty space places
-  function placeAndMove() {
-    return mode === 'place' && !placing.anywhere;
-  }
-
-  // a selection can be edited (handles, 💬, dragging)
+  // a selection can be edited (handles, 💬, dragging): only outside the
+  // creative tools, which end as soon as something is selected
   function selectionEditable() {
-    return mode === 'idle' || placeAndMove();
+    return mode === 'idle';
   }
   let pickerFor = 'place'; // what the picker's next choice starts
-  let lastMaterial = null; // the last emoji chosen (this session of moji)
 
   // 🧹 (delete all) is dimmed when there is nothing it could delete
   function updateClearButton() {
@@ -4170,43 +4167,28 @@
     }
     mode = next;
     document.body.dataset.mode = next;
-    document.body.dataset.placeAnywhere = String(next === 'place' && placing.anywhere);
     updatePlacer();
-    if (tour.step) updateTutorial(); // the intro follows placing starting or ending
-    requestRender(); // the empty-canvas hint steps aside while placing
+    if (tour.step) updateTutorial(); // the intro follows adding starting or ending
+    requestRender(); // the empty-canvas hint steps aside while adding
   }
 
   // the picker's choice
   function selectMaterial(emoji) {
-    lastMaterial = emoji;
-    // chosen after a double-tap: place it on that spot (no placing session)
-    if (pendingPlacement) {
-      const point = pendingPlacement;
-      pendingPlacement = null;
-      closePanel();
-      const object = placeEmoji(emoji, point.x, point.y);
-      setSelection([object.id]);
-      return;
-    }
     closePanel();
     if (pickerFor === 'draw') startDrawing(emoji);
     else startPlacing(emoji);
   }
 
-  // a new emoji (or a different one) to place: placing resumes at once
+  // a new emoji (or a different one) to add: adding resumes at once
   function startPlacing(emoji) {
-    // a new session starts as place & move; change keeps the way chosen
-    if (!placing.emoji || placing.kind !== 'place') {
-      placing.lastId = null;
-      placing.anywhere = false;
-    }
+    if (!placing.emoji || placing.kind !== 'place') placing.lastId = null;
     cancelPreview();
     placing.kind = 'place';
     placing.emoji = emoji;
     setMode('place');
   }
 
-  // drawing (0.0.6) is the same kind of session, with strokes for taps
+  // drawing is the same kind of tool, with strokes for taps
   function startDrawing(emoji) {
     if (!placing.emoji || placing.kind !== 'draw') placing.lastId = null;
     cancelPreview();
@@ -4216,71 +4198,25 @@
     setMode('draw');
   }
 
-  // place & move ⇄ place anywhere (never a history step). place anywhere
-  // selects nothing, so switching to it lets the selection go
-  function setPlaceAnywhere(on) {
-    if (placing.kind !== 'place' || !placing.emoji) return;
-    placing.anywhere = on;
-    if (on) {
-      cancelPreview();
-      clearSelection();
-      closeObjectMenu();
-    }
-    if (mode !== 'place') setMode('place');
-    else {
-      document.body.dataset.placeAnywhere = String(on);
-      updatePlacer();
-      requestRender();
-    }
-  }
-
-  // selecting for a moment, the emoji kept
-  function suspendPlacing() {
-    if (!placing.emoji || mode === 'idle') return;
-    discardStroke();
-    setMode('idle');
-  }
-
-  function resumePlacing() {
-    if (!placing.emoji || mode !== 'idle') return;
-    setMode(placing.kind);
-  }
-
-  // done: back to ordinary editing, with the last emoji placed selected
-  // (unless it has been undone, deleted, hidden or locked since)
-  function finishPlacing(options = {}) {
+  // × (or escape, ➕/✍︎ again, a selection, a reset…): back to ordinary
+  // editing. the artwork is untouched and nothing new is selected
+  function finishPlacing() {
     if (!placing.emoji) {
       if (mode !== 'idle') setMode('idle');
       return;
     }
-    const lastId = placing.lastId;
-    const kept = placeAndMove() ? [...selection.ids] : [];
     discardStroke();
     if (placing.kind === 'draw') cancelPreview();
     placing.emoji = null;
     placing.lastId = null;
-    placing.anywhere = false;
     pickerFor = 'place';
     setMode('idle');
-    if (options.select === false) return;
-    // place & move: whatever was selected stays selected
-    if (kept.length) {
-      setSelection(kept);
-      return;
-    }
-    if (!lastId) return;
-    const object = doc.objects.find((o) => o.id === lastId);
-    if (object && isSelectable(object)) {
-      if (tour.step === 3) tour.objectId = object.id; // the intro points at it
-      setSelection(unitIds(object));
-      if (tour.step) updateTutorial();
-    }
   }
 
-  // the placing bar follows the session: hidden without one, lit while
-  // placing, dimmed while selecting
+  // the two circles follow the tool: shown while adding or drawing, gone
+  // as soon as it ends
   function updatePlacer() {
-    const open = Boolean(placing.emoji);
+    const open = Boolean(placing.emoji) && mode !== 'idle';
     document.body.dataset.placing = String(open);
     dom.addTool.setAttribute('aria-pressed', String(open && placing.kind === 'place'));
     dom.drawTool.setAttribute('aria-pressed', String(open && placing.kind === 'draw'));
@@ -4293,25 +4229,12 @@
       }
       return;
     }
-    const active = mode !== 'idle';
+    const drawing = placing.kind === 'draw';
     dom.placer.dataset.kind = placing.kind;
+    dom.placer.setAttribute('aria-label', drawing ? 'drawing' : 'adding');
     dom.placerEmoji.textContent = placing.emoji;
-    if (placing.kind === 'place') {
-      // lit either way; place anywhere also breathes, since every tap places
-      const anywhere = active && placing.anywhere;
-      const words = anywhere ? 'place anywhere' : 'place & move';
-      dom.placer.dataset.state = anywhere ? 'placing' : 'move';
-      dom.placer.setAttribute('aria-label', 'placing');
-      dom.placerState.textContent = words;
-      dom.placerToggle.setAttribute('aria-label', `${words} · tap to switch to ${anywhere ? 'place & move' : 'place anywhere'}`);
-      dom.placerToggle.setAttribute('aria-pressed', String(anywhere));
-    } else {
-      dom.placer.dataset.state = active ? 'placing' : 'selecting';
-      dom.placer.setAttribute('aria-label', 'drawing');
-      dom.placerToggle.setAttribute('aria-label', 'draw with emoji');
-      dom.placerState.textContent = active ? 'drawing' : 'selecting';
-      dom.placerToggle.setAttribute('aria-pressed', String(active));
-    }
+    dom.placerChange.setAttribute('aria-label', `${drawing ? 'drawing' : 'adding'} ${placing.emoji} · change emoji`);
+    dom.placerDone.setAttribute('aria-label', drawing ? 'stop drawing' : 'stop adding');
     showAnimated(bar);
   }
 
@@ -4319,24 +4242,13 @@
     const button = event.target.closest('[data-placer]');
     if (!button) return;
     const action = button.dataset.placer;
-    if (action === 'toggle') {
-      if (placing.kind === 'place') {
-        closePanel();
-        setPlaceAnywhere(mode === 'place' ? !placing.anywhere : false);
-        showCaption(placing.anywhere ? 'place anywhere: every tap adds one' : 'place & move: tap an emoji to move it', button);
-        return;
-      }
-      if (mode !== 'idle') suspendPlacing();
-      else {
-        closePanel();
-        resumePlacing();
-      }
-      showCaption(mode === 'idle' ? 'selecting' : 'drawing', button);
-    } else if (action === 'change') {
+    if (action === 'change') {
+      // the picker's choice carries on with the same tool; closing it
+      // keeps the emoji and the tool as they were
       if (openPanel === 'picker') closePanel();
       else {
         pickerFor = placing.kind;
-        openPicker();
+        openPicker(button);
       }
     } else if (action === 'done') {
       closePanel();
@@ -4351,7 +4263,7 @@
      springs; each frame one svg path is rebuilt from them and used as the
      glass clip, the shadow and the edge, so the panel genuinely morphs.
      (0.0.5's drop-down tab for the emoji being placed is replaced in 0.0.6
-     by the placing bar, see 8.)
+     by the adding circles, see 8.)
      ======================================================================== */
 
   const SPRING_STIFFNESS = 420;
@@ -4490,7 +4402,6 @@
     setOpenPanel(null);
     if (closing === 'picker') {
       closeFavoritePop();
-      pendingPlacement = null; // a double-tap spot only lasts while the picker is open
       hideAnimated(dom.picker);
       onPickerClosed(); // moves focus back out (the search field included)
     } else if (closing === 'export') {
@@ -4563,10 +4474,8 @@
 
     switch (tool) {
       case 'add':
-        // ➕ opens the picker; choosing starts placing. while placing, ➕
-        // finishes (like done). ➕ always means ➕, even if a double-tap
-        // opened the picker for a spot
-        pendingPlacement = null;
+        // ➕ opens the picker; choosing starts adding. while adding, ➕
+        // ends it (like ×)
         cancelPreview();
         if (placing.emoji && placing.kind === 'place') {
           closePanel();
@@ -4579,8 +4488,7 @@
         break;
       case 'draw': {
         // ✍︎ draws with the last emoji drawn with (the picker opens the
-        // first time); while drawing, ✍︎ finishes (like done)
-        pendingPlacement = null;
+        // first time); while drawing, ✍︎ ends it (like ×)
         cancelPreview();
         const remembered = readDrawEmoji();
         if (placing.emoji && placing.kind === 'draw') {
@@ -5906,9 +5814,11 @@
      renderer uses, so selection and editing stay aligned on iphone.
 
      touch
-     - tap an emoji: select it (repeat on the same spot to cycle through
-       overlapping emoji). tap empty space: deselect.
-     - long press an emoji: select it and start editing; keep moving to drag.
+     - tap an emoji: select it; tap the selection again for its bubble.
+       tap empty space: deselect (it never places, except while adding).
+     - drag an emoji: select it and move it, in one gesture (selected or
+       not, adding or not). drag empty space: pan the view.
+     - hold where emoji overlap: the overlap chooser.
      - while editing: drag the selection to move it, drag the corner handle
        to resize, the top handle to rotate, or use two fingers on it to do
        both. tap the selection to open its menu.
@@ -5916,8 +5826,9 @@
        add or remove them from the selection.
      - two fingers anywhere else: pan and pinch-zoom the canvas.
      desktop
-     - click selects, shift-click adds or removes, hold to edit, drag with
-       the left or middle button on empty space to pan, wheel to zoom.
+     - click selects, shift-click adds or removes, drag an emoji to move
+       it, drag with the left or middle button on empty space to pan,
+       right-click for the overlap chooser or the bubble, wheel to zoom.
      ➕ keeps its own tap behavior (place).
      while the timeline is open, the canvas can be navigated but not edited.
      ======================================================================== */
@@ -5961,6 +5872,7 @@
         if (navigator.vibrate && (!activation || activation.hasBeenActive)) navigator.vibrate(8);
       };
       if (units.length > 1) {
+        if (mode !== 'idle') finishPlacing(); // adding ends: choosing is editing
         gesture.kind = 'chooser';
         openOverlapMenu(units, gesture.startX, gesture.startY);
         tick();
@@ -6037,17 +5949,16 @@
         } else gesture.kind = 'navigate';
         return;
       }
-      // drawing: every stroke draws, over emoji too
+      // drawing: every stroke draws, over emoji too. what was under the
+      // finger is kept: a tap there (no stroke) selects it instead
       if (mode === 'draw') {
         gesture.kind = 'draw-stroke';
+        gesture.hits = hitTestAll(p.x, p.y);
         beginStroke(p);
         return;
       }
-      // place anywhere: every tap places (place & move edits as in idle)
-      if (mode !== 'idle' && !placeAndMove()) {
-        gesture.kind = 'mode-tap';
-        return;
-      }
+      // adding: nothing is selected, so an emoji under the finger is a
+      // 'press-object' (a tap or drag ends adding) and empty space places
       const handle = hitHandle(p.x, p.y);
       if (handle) {
         beginHandleGesture(handle, p);
@@ -6078,7 +5989,7 @@
     // builds a multiple selection
     const primary = pointers.get(gesture.primaryId);
     if ((gesture.kind === 'press-empty' || gesture.kind === 'multi') && !gesture.mouse &&
-        primary && !movedBeyondSlop(primary)) {
+        mode === 'idle' && primary && !movedBeyondSlop(primary)) {
       gesture.kind = 'multi';
       gesture.candidates = gesture.candidates || new Map();
       gesture.candidates.set(event.pointerId, { x: p.x, y: p.y, downAt: performance.now() });
@@ -6131,33 +6042,40 @@
         // reached by cycling stays the one that moves
         if (isPrimary && moved) {
           cancelLongPress();
-          // (editing stays as it was, so later taps still cycle overlaps)
+          // dragging an emoji (or group) that isn't selected selects and
+          // moves it in the same gesture, while adding or not (selecting
+          // ends adding). shift-drag with a mouse still pans
           const grabbed = gesture.hits.some((o) => selection.ids.has(o.id));
-          // place & move: dragging any emoji moves it straight away
-          if (!gesture.shift && !grabbed && placeAndMove()) {
-            const inSelection = gesture.hits.find((o) => selection.ids.has(o.id));
-            setSelection(unitIds(inSelection || gesture.hits[0]));
-          }
+          if (!gesture.shift && !grabbed) setSelection(unitIds(gesture.hits[0]));
           if (!gesture.shift && gesture.hits.some((o) => selection.ids.has(o.id)) && beginTransform()) {
             gesture.kind = 'drag';
             dragTo(pointer);
             updateTrash(pointer);
           } else {
-            gesture.kind = gesture.mouse ? 'pan' : 'idle-move';
+            gesture.kind = mode === 'idle' ? 'pan' : 'idle-move';
           }
         }
         break;
       case 'draw-stroke':
-        if (isPrimary) extendStroke(p);
+        if (isPrimary) {
+          // once the finger has travelled, it is a stroke for good, even
+          // if it comes back to where it began (a closed shape)
+          if (moved) gesture.travelled = true;
+          extendStroke(p);
+        }
         break;
       case 'preview-handle':
         if (isPrimary) dragPreviewHandle(p);
         break;
       case 'press-empty':
-      case 'mode-tap':
+        // dragging empty space pans the view (one finger too) outside the
+        // creative tools; while adding it does nothing (and never places)
         if (isPrimary && moved) {
           cancelLongPress();
-          gesture.kind = gesture.mouse ? 'pan' : 'idle-move';
+          if (mode === 'idle') {
+            gesture.kind = 'pan';
+            panBy(p.x - pointer.startX, p.y - pointer.startY);
+          } else gesture.kind = 'idle-move';
         }
         break;
       case 'navigate':
@@ -6294,12 +6212,15 @@
       case 'navigate':
         if (tap && gesture.closesTimeline && timeline.open) closeTimeline();
         break;
-      case 'mode-tap':
-        if (tap) handleModeTap(p.x, p.y);
-        break;
       case 'draw-stroke':
-        // released: the emoji go along it (a cancelled stroke leaves nothing)
-        endStroke(event.type === 'pointerup' && event.pointerId === gesture.primaryId);
+        // a tap on an emoji (the finger never travelled) ends drawing and
+        // selects it;
+        // released after a stroke: the emoji go along it (a cancelled
+        // stroke leaves nothing)
+        if (tap && !gesture.travelled && gesture.hits.length) {
+          discardStroke();
+          handleObjectTap(gesture.hits, gesture.shift);
+        } else endStroke(event.type === 'pointerup' && event.pointerId === gesture.primaryId);
         break;
       case 'preview-handle':
         preview.handle = null;
@@ -6310,15 +6231,14 @@
         break;
       case 'press-empty':
         if (tap && !gesture.shift) {
-          if (placeAndMove()) {
-            // with something selected, empty space only deselects; with
-            // nothing selected, it places one more
-            if (tourGuardsFirstEmoji()) showCaption('drag the emoji itself to move it', dom.placerToggle);
-            else if (selection.ids.size) clearSelection();
+          if (mode === 'place') {
+            // adding: empty space places one more, every time
+            if (tourGuardsFirstEmoji()) showCaption('drag the emoji itself to move it', dom.placerEmoji);
             else placeOnEmptyTap(p.x, p.y);
           } else {
+            // outside adding, empty space only ever deselects: nothing is
+            // placed, however many taps (➕ starts adding again)
             clearSelection();
-            onEmptyTap(p.x, p.y);
           }
         }
         break;
@@ -6352,38 +6272,10 @@
     gesture = null;
   }
 
-  // placement and delete modes
-  // double-tap on empty space: the first tap only deselects (as always); a
-  // second tap close by, soon after, places an emoji right there. with an
-  // emoji already chosen it goes in at once; otherwise the picker opens and
-  // the choice lands on that spot. like any placement it is one undo step
-  // and the new emoji is selected, ready to edit. nothing is placed where
-  // the canvas mask hides the workspace (it would be invisible).
-  let lastEmptyTap = null;
-  let pendingPlacement = null; // a world point waiting for a picker choice
-
-  function onEmptyTap(sx, sy) {
-    const now = performance.now();
-    const previous = lastEmptyTap;
-    lastEmptyTap = { x: sx, y: sy, at: now };
-    if (!previous || now - previous.at > DOUBLE_TAP_MS ||
-        Math.hypot(sx - previous.x, sy - previous.y) > DOUBLE_TAP_RADIUS) return;
-    lastEmptyTap = null;
-    const point = screenToWorld(sx, sy);
-    if (hiddenByMask(point)) return;
-    if (lastMaterial) {
-      const object = placeEmoji(lastMaterial, point.x, point.y);
-      setSelection([object.id]);
-    } else {
-      pendingPlacement = point;
-      openPicker();
-    }
-  }
-
-  // place & move: empty space gets one more of the emoji, selected so it can
-  // be moved, resized or rotated straight away. while the intro asks to move
-  // the first emoji, a tap that just misses it places nothing (it would
-  // otherwise add a second emoji by accident)
+  // adding: empty space gets one more of the emoji (nothing is selected, so
+  // the next tap places again; touching an emoji ends adding). while the
+  // intro asks to move the first emoji, a tap that just misses it places
+  // nothing (it would otherwise add a second emoji by accident)
   function tourGuardsFirstEmoji() {
     return tour.step === 3 && doc.objects.some((o) => o.id === tour.objectId);
   }
@@ -6393,7 +6285,6 @@
     if (hiddenByMask(point)) return;
     const object = placeEmoji(placing.emoji, point.x, point.y);
     placing.lastId = object.id;
-    setSelection([object.id]);
   }
 
   // outside the canvas while its mask hides the workspace: an emoji placed
@@ -6401,17 +6292,6 @@
   function hiddenByMask(point) {
     const c = doc.canvas;
     return outsideAlpha <= 0.01 && (Math.abs(point.x) > c.width / 2 || Math.abs(point.y) > c.height / 2);
-  }
-
-  function handleModeTap(sx, sy) {
-    if (mode === 'place' && placing.emoji) {
-      // placing goes on: each tap adds one more (one undo step each), on
-      // empty space or over other emoji alike; nothing is selected
-      const point = screenToWorld(sx, sy);
-      if (hiddenByMask(point)) return;
-      const object = placeEmoji(placing.emoji, point.x, point.y);
-      placing.lastId = object.id;
-    }
   }
 
   // a tap on an emoji that isn't selected selects it (the top one under the
@@ -6581,7 +6461,7 @@
     }
     if (closeLayersPanel()) return;
     if (placing.emoji) {
-      finishPlacing(); // like done
+      finishPlacing(); // like ×
       return;
     }
     if (selection.ids.size) {
@@ -6943,10 +6823,8 @@
     closeObjectMenu();
     cancelPreview();
     finishPlacing({ select: false });
-    pendingPlacement = null;
     backgroundPreview = null;
     lastTap = null;
-    lastEmptyTap = null;
     layers.expanded.clear();
     layers.shownObjects = null;
     selection.ids = new Set();
@@ -7580,7 +7458,7 @@
     // reflection is cancelled, never kept
     cancelPreview();
     timeline.saved = {
-      placing: placing.emoji ? { ...placing, active: mode !== 'idle' } : null,
+      placing: placing.emoji && mode !== 'idle' ? { ...placing } : null,
       ids: [...selection.ids],
       editing: selection.editing,
     };
@@ -7655,10 +7533,8 @@
         placing.emoji = saved.placing.emoji;
         placing.lastId = saved.placing.lastId;
         placing.kind = saved.placing.kind;
-        placing.anywhere = Boolean(saved.placing.anywhere);
-        setMode(saved.placing.active ? placing.kind : 'idle');
-      }
-      if (!saved.placing || !saved.placing.active || (saved.placing.kind === 'place' && !saved.placing.anywhere)) {
+        setMode(placing.kind);
+      } else {
         const existing = new Set(doc.objects.map((o) => o.id));
         const ids = saved.ids.filter((id) => existing.has(id));
         if (ids.length) setSelection(ids, { editing: saved.editing });
@@ -9348,9 +9224,9 @@
 
      "let’s play" opens the real canvas and a three-moment intro:
        1 choose  "pick an emoji you like."   (+ and the picker)
-       2 place   "tap anywhere to place it." (placing, as many as you like)
-       3 play    done, then move, resize, rotate: in the words of the input
-                 in use
+       2 place   "tap anywhere to place it." (as many as you like)
+       3 play    drag it: adding ends by itself, and the emoji moves at
+                 once (no need to stop adding first)
        ✨ a short "it’s all yours" that fades on its own
      it advances on what the user actually does (moji's own events), never
      asks for every gesture, and is skippable at every step (skip, or esc).
@@ -9528,9 +9404,7 @@
       case 2:
         return [`${verb} anywhere to place it.`, ''];
       case 3:
-        return usingMouse()
-          ? ['drag the emoji to move it around.', 'the corner dot resizes · the top dot rotates']
-          : ['drag the emoji to move it around.', 'pinch to resize, twist to rotate'];
+        return ['drag the emoji to move it around.', mode === 'place' ? 'adding stops by itself when you do' : ''];
       case 4:
         return ['nice! ✨ now it’s all yours.', ''];
       default:
@@ -9702,9 +9576,9 @@
     };
 
     if (dom.placer.contains(anchor)) {
-      // above the placing bar, centred on it
+      // above the two circles, flush with their right edge
       const shape = dom.placer.getBoundingClientRect();
-      x = shape.left + shape.width / 2 - width / 2;
+      x = shape.right - width;
       y = shape.top - height - gap;
     } else if (dom.timeline.contains(anchor)) {
       // above the whole timeline, never over its slider
@@ -9785,9 +9659,8 @@
     dom.adjustControls = $('.adjust__controls');
     dom.placerBar = $('.control-bar--placer');
     dom.placer = $('.placer');
-    dom.placerToggle = $('.placer__toggle');
+    dom.placerChange = $('.placer__change');
     dom.placerEmoji = $('.placer__emoji');
-    dom.placerState = $('.placer__state');
     dom.placerDone = $('.placer__done');
     dom.toolsShape = $('.tools-shape');
     dom.toolsShapeGlass = $('.tools-shape__glass');

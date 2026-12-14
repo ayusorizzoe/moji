@@ -61,7 +61,7 @@ moji is a website first. it runs in safari, chrome and firefox on iphone and ipa
 ## current features (0.0.6, in progress)
 
 - a 9:16 black canvas on a gray grid workspace. on phones the canvas fills the screen; pinch to zoom out and see all of it.
-- touch: pinch to zoom, two fingers to pan, one finger to tap.
+- touch: pinch to zoom; drag empty space (one finger or two) to pan; tap to select.
 - desktop: drag to pan; scroll wheel, trackpad scrolling, or trackpad pinch to zoom around the pointer.
 - the checkerboard swatch in canvas properties makes the background transparent (the checks show only while you edit).
 - tap the `canvas` label (a round button in the top-left corner while the canvas fills the screen; a label just above the canvas once zoomed out) to change the aspect ratio, set a custom size, or pick a background color (simple swatches, or the color wheel for any color). resizing never moves or scales emoji.
@@ -75,19 +75,20 @@ moji is a website first. it runs in safari, chrome and firefox on iphone and ipa
   - search looks through every emoji, wherever you are. clearing it (✕, deleting the text, or escape) returns to the place you were browsing, scrolled where you were. the library always reopens without a search, so an old query never hides ordinary browsing.
   - moji remembers the place, the open collection and color, and the scroll position of each, across closing and reloading. browsing is never an undo step. (a library last left on the old form view, from earlier builds, opens on explore.)
   - on phones the library rises from the bottom: it opens compact on taller phones (drag the handle or tap it to make it taller) and at full height on short ones; × closes it, as do esc and dragging it down. focus returns to what opened it. on wider screens (900 × 560 and up) it opens beside the canvas instead, and the artwork glides into the space left of it if it would be covered, returning when the library closes.
-- double-tap empty space to place an emoji right there (the one you last used, or pick one first).
-- + opens the emoji library. pick an emoji and you're placing it, in one of two ways:
-  - **place & move** (always where it starts): with nothing selected, tap empty space to place one more (one undo step), already selected, so you can drag, pinch, twist or use its handles straight away. with something selected, a tap on empty space only deselects it; the next tap places again. tap an emoji to select it, tap the selected one again for its bubble, or simply drag any emoji to move it (one undo step). handles, the bubble, the overlap chooser and open panels come before placing: a tap that only closes one of them does nothing else.
-  - **place anywhere**: every tap places one more, on empty space or right on top of other emoji (overlaps are welcome), each its own undo step. nothing is selected meanwhile.
+- + opens the emoji library. pick an emoji and you're adding it: creative tools step aside as soon as you start editing.
+  - tap empty space to place one more (one undo step); keep tapping to keep placing. nothing is selected meanwhile.
+  - tap an emoji and adding stops at once, with that emoji selected (tap it again for its bubble). drag an emoji and adding stops too, and it moves straight away (one undo step). holding where emoji overlap opens the overlap chooser, also ending adding.
+  - to overlap emoji, place them close together and drag one onto another.
+  - once adding has stopped, a tap on empty space only deselects; nothing is placed, however many times or how fast you tap. new emoji only appear while adding (+ opens the library again, where 🕘 recently used keeps your last emoji; ✍︎ remembers the last emoji you drew with; neither starts by itself).
+  - open panels, the bubble and the overlap chooser come before placing: a tap that only closes one of them does nothing else. a drag, a pinch, a second finger or an interrupted touch never places anything.
   - nothing is placed outside the canvas while the canvas fills the screen (it would be hidden there).
-- while placing, a small bar above the timeline shows the emoji, lit blue, and says which way you're placing:
-  - tap the emoji to switch between place & move and place anywhere (place anywhere also breathes gently, since every tap places). switching is never an undo step. selecting something from 🥞 layers or pasting switches place anywhere back to place & move.
-  - change opens the library to place a different emoji, the same way (close it to keep the current one). on the narrowest phones change shows only its ⇄.
-  - done (or esc, or + again) finishes and keeps what's selected, or selects the last emoji you placed.
-  - undo and redo in 🎨 work without leaving placing, and keep the way you were placing. opening the timeline, the library or projects pauses placing and closing them picks up where you were (place & move with your selection). a drag, a pinch, a second finger or an interrupted touch never places anything.
-- draw turns an emoji into a brush. the first time it opens the picker; after that it remembers the last emoji you drew with (change, in the bar, picks another). draw on the canvas with a finger or the mouse, over other emoji too: a light trace follows you (it is never saved or exported), and when you let go the emoji are spread evenly along the line, by distance, not by speed. a closed shape gets no extra emoji where it closes.
+- while adding (or drawing), two small circles sit in the bottom right corner, beside the timeline (on the narrowest phones, × sits above the emoji):
+  - the emoji in use, with a soft blue glow: tap it to open the library and pick another; you carry on adding (or drawing) with the new one. closing the library keeps the emoji and the tool as they were.
+  - **×** (or esc, or + again) stops, changing nothing in the artwork. both circles go away.
+  - undo and redo in 🎨 work without stopping. opening the timeline pauses the tool and closing it picks up where you were. selecting something from 🥞 layers or pasting stops it.
+- draw turns an emoji into a brush. the first time it opens the picker; after that it remembers the last emoji you drew with (tap the glowing emoji circle to pick another). draw on the canvas with a finger or the mouse, starting on or crossing other emoji too; a tap on an emoji without drawing stops drawing and selects it (moji waits for the finger to move before treating a press as a stroke): a light trace follows you (it is never saved or exported), and when you let go the emoji are spread evenly along the line, by distance, not by speed. a closed shape gets no extra emoji where it closes.
   - hold still at the end of a stroke (about half a second) to tidy it: a wobbly straight line, circle, oval, triangle, rectangle or square (or another simple shape with up to six corners), or a star outline with four to ten points, becomes a clean one, and the trace glows blue. a star is found by its points and dents taking turns round a middle (one test for any number of points); the clean star keeps the drawing's middle, size, turn, number of points and depth of its dents. a drawing that only looks a bit like a star (uneven points, a wobbly turn) keeps its own shape rather than becoming a star or a polygon. drawings that are not clearly one of those keep their own shape, only lightly smoothed. moving on after tidying goes back to freehand. all of this is plain geometry, worked out on the device.
-  - a sheet above the timeline then shows the result before anything is added: how many? (a slider with − and +), and upright or follow the path (each emoji turned along the line). keep it adds them all as one group, selected, in one undo step; cancel (or esc, or undo) leaves the artwork exactly as it was. tap the emoji in the bar to draw again, done (or draw again in 🎨) to finish.
+  - a sheet above the timeline then shows the result before anything is added: how many? (a slider with − and +), and upright or follow the path (each emoji turned along the line). keep it adds them all as one group in one undo step, and drawing stops with the drawing selected, ready to move, resize or turn. cancel (or esc, or undo) leaves the artwork exactly as it was and you can draw again; × (or draw again in 🎨) stops.
   - two fingers zoom and pan as usual; a second finger, an interrupted touch or leaving the app mid-stroke draws nothing.
 - the canvas label also holds both ways to delete; each shows what it will do and asks first:
   - 🧹 **delete all emoji** clears the canvas in one step (locked and hidden emoji stay). the timeline keeps every moment and undo brings them back. to delete just some, select them and use 🗑️ in their menu.
@@ -99,7 +100,7 @@ moji is a website first. it runs in safari, chrome and firefox on iphone and ipa
 
 ### editing your artwork
 
-- tap an emoji to select it (nothing moves); tap empty space to deselect. the selection always comes first: a tap on it (even where other emoji cover it) opens its bubble, and a drag moves it.
+- tap an emoji to select it (nothing moves); tap empty space to deselect. drag any emoji or group to move it straight away, selected or not (it becomes the selection; one undo step). the selection always comes first: a tap on it (even where other emoji cover it) opens its bubble, and a drag moves it. locked and hidden emoji can't be dragged; a drag there pans.
 - where emoji overlap, hold a finger on them (or right-click, with a mouse) for the overlap chooser: a small list of everything under that spot, front to back, each shown as itself (a group as a little stack of its emoji, and chosen as a whole), with the frontmost and backmost marked. choose one to select it; holding never moves, places or opens the bubble. hidden and locked emoji are left out, as everywhere on the canvas. a right-click on a single emoji selects it and opens its bubble. on touch screens a thin white outline follows the emoji's shape; with a mouse it gets a rounded box (a 1.5px deep jellyfish blue line on a thin white band with a hairline dark edge, so it shows on any background) with small round handles.
 - once an emoji is selected you can edit it right away: drag it to move it, put two fingers on it to resize and rotate, or with a mouse drag the corner handle to resize and the top handle to rotate. on touch screens the outline turns blue while you move it and back to white when you let go. the controls fade away while you move things.
 - select several: shift-click on desktop; on touch, rest one finger on empty space and tap emoji with another finger.
@@ -233,7 +234,7 @@ moji's interface is midnight blue: a softly lit, blue-tinted room that recedes b
 
 - navy, from deep to light: workspace `#171F30` (with a quiet grid in `#243049` and `#1C2639`), floating panels `#232E43` (translucent frosted glass), interactive surfaces `#303E56` (button fills are a blue tint that lands near it), `#3B4A65` raised.
 - text and symbols `#DFE7F4`, secondary text `#9BA8BF`.
-- jellyfish accents: primary blue `#8BCDF2` (primary buttons, active controls, the placing bar, focus rings), lighter `#B5E5FA` (pressed), deeper `#729EE4` (selection lines on the canvas, which must read on any background) and lavender `#B6B5EF`. text on blue is navy `#171F30`. destructive buttons use a softer red, `#FF6B61`.
+- jellyfish accents: primary blue `#8BCDF2` (primary buttons, active controls, the glowing emoji circle while adding or drawing, focus rings), lighter `#B5E5FA` (pressed), deeper `#729EE4` (selection lines on the canvas, which must read on any background) and lavender `#B6B5EF`. text on blue is navy `#171F30`. destructive buttons use a softer red, `#FF6B61`.
 - the checkerboard for a transparent canvas is a soft light gray (`#EEF1F6` / `#D3D9E3`), so it stays distinct from the navy workspace.
 
 the palette is interface only: your canvas colors, emoji and exports are never changed, and the default canvas stays black. there is no theme switch.
@@ -241,7 +242,7 @@ the palette is interface only: your canvas colors, emoji and exports are never c
 ## assets
 
 - `assets/fonts/`: atkinson hyperlegible regular and bold (braille institute), sil open font license 1.1, see `assets/fonts/OFL.txt`.
-- the + ✍︎ ↶ ↷ symbols in the toolbox, help and projects (and the placing bar's swap arrows) are five small svg symbols written into `index.html`; the 💬 button (keyboard only), the bubble's arrows and the scenes' guides are inline svg or css too (no files, no icon service).
+- the + ✍︎ ↶ ↷ symbols in the toolbox, help and projects are four small svg symbols written into `index.html` (the × that stops adding is inline svg); the 💬 button (keyboard only), the bubble's arrows and the scenes' guides are inline svg or css too (no files, no icon service).
 - `assets/icons/`: moji's provisional app icon, an original jellyfish drawn for moji (not a copy of any vendor's emoji artwork), part of moji itself. `icon.svg` and `icon-maskable.svg` are the sources (the maskable one keeps the jellyfish inside the safe zone that launchers may crop to); `icon-32.png`, `apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png` and `icon-maskable-512.png` are exported from them. to replace the icon, edit or swap the svgs, re-export the pngs at the same sizes and names, and change `CACHE_VERSION` in `sw.js`.
 
 ## emoji rendering

@@ -24,15 +24,19 @@ or "looks off" with a screenshot.
 - [ ] lucky draw at midnight (optional): leave moji open across local midnight, or come back to it the next day; the daily mix changes
 - [ ] color: an emoji you know looks like it belongs in each color you open (report any that don't, with the color)
 - [ ] ⭐ hold an emoji to favorite it; 🕘 recently used shows what you placed
-- [ ] the intro on a fresh install (or after clearing site data): pick an emoji, tap to place it, then drag it straight away, with no other button first
-- [ ] place & move: tap empty space (one emoji, selected), drag it straight away, tap empty space (it only deselects), tap again (another one). drag any emoji directly; pinch and twist the selected one. no extra emoji appears when a drag starts slightly off
+- [ ] the intro on a fresh install (or after clearing site data): pick an emoji, tap to place it, then drag it straight away, with no other button first (adding stops by itself)
+- [ ] adding: the glowing emoji circle and × sit in the bottom right beside the timeline, easy to hit with a thumb, not over the timeline. tap empty space several times (one emoji each, nothing selected). tap one of them → the circles go, it's selected. tap empty space → it only deselects, nothing appears
+- [ ] adding again: drag an existing emoji → adding stops and it moves straight away. no extra emoji appears when a drag starts slightly off
+- [ ] not adding: drag an emoji that isn't selected → it's selected and moves in one go (and the 🗑️ shows). drag a group the same way. drag a locked emoji → the view pans instead
+- [ ] not adding: drag empty space with one finger → the view pans. tap, double-tap and tap rapidly on empty space → nothing new appears, the selection just clears
+- [ ] adding: tap the glowing emoji → library → pick another → you're still adding, with the new one. tap it again → close the library → same emoji, still adding. × → stops, nothing changes
 - [ ] bubble: tap a selected emoji again → its bubble (no floating 💬 on the canvas); drag the selected emoji → it moves, no bubble; tap outside the bubble → it closes, nothing is added
-- [ ] overlap: stack three emoji (place anywhere), hold a finger on them → the "which one?" list, front to back. choose the back one, then tap the spot → its bubble opens (even though it's covered). holding never moves or adds anything
-- [ ] drag to delete: drag an emoji down to the 🗑️ (it turns red), let go → gone; ↶ undo → back where it was. drag onto the 🗑️, move away, let go → just moved. the 🗑️ doesn't cover the placing bar or the timeline, and doesn't appear while pinching
+- [ ] overlap: drag two or three emoji on top of each other, hold a finger on them → the "which one?" list, front to back. choose the back one, then tap the spot → its bubble opens (even though it's covered). holding never moves or adds anything
+- [ ] drag to delete: drag an emoji down to the 🗑️ (it turns red), let go → gone; ↶ undo → back where it was. drag onto the 🗑️, move away, let go → just moved. the 🗑️ sits low, centred just above the bottom edge (the timeline pill fades while it's there), in portrait and landscape; the canvas doesn't move when it appears; it doesn't appear while pinching
 - [ ] repeat in a line → keep it: the whole arrangement is selected and moves as one; its bubble → ungroup
 - [ ] 🥞 layers → select: tick two rows (check circles, "2 selected"), group; then tick and delete; swipe a row left to delete still works; a tap outside the panel closes it without changing anything
-- [ ] tap the bar's emoji → place anywhere (it breathes): tap rapidly on top of an existing emoji, and each tap stacks another. tap it again → place & move
-- [ ] ✍︎ draw a circle and hold still: it tidies; keep it / cancel
+- [ ] ✍︎ draw a circle and hold still: it tidies; keep it → drawing stops and the drawing is selected: drag it straight away. cancel → still drawing
+- [ ] ✍︎ while drawing: tap an existing emoji (no stroke) → drawing stops, it's selected. a stroke that starts on an emoji draws instead. × stops drawing
 - [ ] ✍︎ draw a five-point star outline and a six-point one, holding still at the end: each tidies into a clean star (the sheet says "as a star"). a lopsided star stays as drawn
 - [ ] make a reflection: drag the dotted line, and the slider moves with it; drag far right, then tap −: no jump
 - [ ] repeat in a grid: the blue dot spreads it; cancel leaves the artwork untouched

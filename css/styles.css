@@ -310,9 +310,8 @@ svg {
   cursor: default;
 }
 
-/* place anywhere and drawing: every press makes something. place & move
-   keeps the ordinary pointer, since presses there also select and move */
-body[data-mode="place"][data-place-anywhere="true"] .stage,
+/* drawing: presses draw. adding keeps the ordinary pointer, since a press
+   on an emoji there selects or moves it */
 body[data-mode="draw"] .stage {
   cursor: crosshair;
 }
@@ -3580,6 +3579,18 @@ body:not([data-input="mouse"]) .only-mouse {
   transform: scale(1.18);
 }
 
+/* while the 🗑️ is out it owns the bottom centre: the timeline pill (and
+   anything else down there) fades away until the drag ends */
+body[data-trash] .control-bar--timeline,
+body[data-trash] .control-bar--toast {
+  opacity: 0;
+  transition: opacity var(--duration-fade) ease;
+}
+
+.control-bar--timeline {
+  transition: opacity var(--duration-fade) ease;
+}
+
 .trash__icon {
   font-size: 28px;
   line-height: 1;
@@ -4054,7 +4065,7 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
 }
 
 /* adjusting (0.0.6): a drawing, repeat or reflection waiting to be kept.
-   it sits above the timeline, in place of the placing bar, and never covers
+   it sits above the timeline (the adding circles step aside), and never covers
    more than the lower part of the screen (its controls scroll if needed) */
 .control-bar--adjust {
   left: 50%;
@@ -4271,30 +4282,27 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   outline-offset: 2px;
 }
 
-/* while adjusting, the placing bar steps aside */
+/* while adjusting, the two circles step aside */
 body[data-preview="true"] .control-bar--placer {
   visibility: hidden;
 }
 
-/* placing (0.0.6): a compact bar above the timeline while an emoji is
-   being placed. the emoji is a switch: lit with the primary blue (a soft,
-   breathing ring) while taps place it, dimmed while taps select instead.
-   change opens the picker; done finishes. */
+/* adding and drawing (0.0.6): two floating circles in the bottom right,
+   on the timeline's row so the canvas keeps all its room. the emoji in
+   use glows softly in the primary blue (the tool is on; a tap changes the
+   emoji); × ends the tool. the same for adding and drawing. */
 .control-bar--placer {
-  left: 50%;
-  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
-  transform: translateX(-50%);
+  right: calc(var(--safe-right, 0px) + var(--edge-offset));
+  bottom: calc(var(--safe-bottom) + var(--edge-offset));
   z-index: 2;
 }
 
 .placer {
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: var(--control-size);
-  padding: 4px;
+  gap: var(--space-2);
   opacity: 0;
-  transform: translateY(8px) scale(0.96);
+  transform: translateY(8px) scale(0.9);
   transition:
     opacity var(--duration-fade) ease,
     transform var(--duration-morph) var(--ease-spring);
@@ -4306,102 +4314,70 @@ body[data-preview="true"] .control-bar--placer {
 }
 
 .placer button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  border: 0;
-  border-radius: var(--radius-capsule);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--color-ink);
   font: inherit;
-  font-size: var(--font-size-small);
-  font-weight: var(--font-weight-bold);
-  white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--duration-fade) ease, color var(--duration-fade) ease, box-shadow var(--duration-fade) ease, transform var(--duration-press) var(--ease-out);
+  transition: box-shadow var(--duration-fade) ease, transform var(--duration-press) var(--ease-out), background-color var(--duration-fade) ease;
 }
 
 .placer button:active {
-  transform: scale(0.95);
+  transform: scale(0.92);
 }
 
-.placer__toggle {
-  min-width: 124px;
-  padding: 0 14px 0 6px;
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  box-shadow: inset 0 0 0 1.5px var(--color-accent);
-  animation: placer-breathe 2.4s ease-in-out infinite;
+/* the emoji in use: lit, with a soft blue glow */
+.placer__change {
+  width: var(--control-size);
+  height: var(--control-size);
+  background: rgba(23, 31, 48, 0.72);
+  box-shadow:
+    var(--glass-highlight),
+    inset 0 0 0 1.5px var(--color-accent),
+    0 0 14px 2px rgba(139, 205, 242, 0.38),
+    var(--shadow-float);
 }
 
 .placer__emoji {
-  width: 30px;
-  font-size: 24px;
-  transition: opacity var(--duration-fade) ease, filter var(--duration-fade) ease, transform var(--duration-morph) var(--ease-spring);
+  font-size: 26px;
+  line-height: 1;
 }
 
-.placer__change {
-  padding: 0 12px;
-  background: transparent;
-  color: var(--color-ink);
-}
-
-.placer__change .sym {
-  width: 16px;
-  height: 16px;
-  stroke-width: 2.2;
-}
-
+/* × : a quieter glass circle (44px, still a comfortable target) */
 .placer__done {
-  padding: 0 16px;
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  width: 44px;
+  height: 44px;
 }
 
-/* the narrowest phones: change keeps only its ⇄ (its name stays for
-   screen readers), so "place anywhere" fits */
+.placer__done .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.4;
+}
+
+/* the narrowest phones: no room beside the timeline pill, so × sits
+   above the emoji */
 @media (max-width: 359px) {
-  .placer__change span {
-    display: none;
+  .placer {
+    flex-direction: column-reverse;
   }
-  .placer__change {
-    padding: 0 10px;
-  }
-}
-
-/* place & move: lit, but still (it breathes only in place anywhere, where
-   every tap places) */
-.placer[data-state="move"] .placer__toggle {
-  animation: none;
-}
-
-/* selecting for a moment (drawing): the emoji waits, dimmed, until tapped again */
-.placer[data-state="selecting"] .placer__toggle {
-  background: var(--color-fill-subtle);
-  color: var(--color-ink-muted);
-  box-shadow: inset 0 0 0 1px var(--color-separator);
-  animation: none;
-}
-
-.placer[data-state="selecting"] .placer__emoji {
-  opacity: 0.5;
-  filter: grayscale(0.7);
-  transform: scale(0.88);
-}
-
-@keyframes placer-breathe {
-  0%, 100% { box-shadow: inset 0 0 0 1.5px var(--color-accent), 0 0 0 0 rgba(139, 205, 242, 0); }
-  50% { box-shadow: inset 0 0 0 1.5px var(--color-accent), 0 0 0 4px rgba(139, 205, 242, 0.14); }
 }
 
 @media (hover: hover) {
   .placer__change:hover {
-    background: var(--color-fill-subtle);
+    box-shadow:
+      var(--glass-highlight),
+      inset 0 0 0 2px var(--color-accent),
+      0 0 18px 3px rgba(139, 205, 242, 0.45),
+      var(--shadow-float);
   }
 
   .placer__done:hover {
-    background: var(--color-accent-pressed);
+    background: var(--glass-fill-strong);
   }
 }
 
@@ -4410,9 +4386,11 @@ body[data-preview="true"] .control-bar--placer {
   outline-offset: 2px;
 }
 
-/* toasts go above the placing bar while it is there */
-body[data-placing="true"] .control-bar--toast {
-  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--control-size) + 2 * var(--space-3));
+/* the narrowest phones: toasts go above the stacked circles */
+@media (max-width: 359px) {
+  body[data-placing="true"] .control-bar--toast {
+    bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--control-size) + 44px + 2 * var(--space-2));
+  }
 }
 
 .control-bar--toast {
@@ -5409,7 +5387,6 @@ input:focus-visible {
 
   .timeline__knob.is-bumped,
   .tutorial-highlight,
-  .placer__toggle,
   .welcome__art span {
     animation: none;
   }
