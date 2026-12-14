@@ -82,7 +82,7 @@ moji is a website first. it runs in safari, chrome and firefox on iphone and ipa
   - once adding has stopped, a tap on empty space only deselects; nothing is placed, however many times or how fast you tap. new emoji only appear while adding (+ opens the library again, where 🕘 recently used keeps your last emoji; ✍︎ remembers the last emoji you drew with; neither starts by itself).
   - open panels, the bubble and the overlap chooser come before placing: a tap that only closes one of them does nothing else. a drag, a pinch, a second finger or an interrupted touch never places anything.
   - nothing is placed outside the canvas while the canvas fills the screen (it would be hidden there).
-- while adding (or drawing), two small circles sit in the bottom right corner, beside the timeline (on the narrowest phones, × sits above the emoji):
+- while adding (or drawing), two small circles sit side by side, centred just above the timeline:
   - the emoji in use, with a soft blue glow: tap it to open the library and pick another; you carry on adding (or drawing) with the new one. closing the library keeps the emoji and the tool as they were.
   - **×** (or esc, or + again) stops, changing nothing in the artwork. both circles go away.
   - undo and redo in 🎨 work without stopping. opening the timeline pauses the tool and closing it picks up where you were. selecting something from 🥞 layers or pasting stops it.

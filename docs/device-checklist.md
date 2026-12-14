@@ -25,7 +25,7 @@ or "looks off" with a screenshot.
 - [ ] color: an emoji you know looks like it belongs in each color you open (report any that don't, with the color)
 - [ ] ⭐ hold an emoji to favorite it; 🕘 recently used shows what you placed
 - [ ] the intro on a fresh install (or after clearing site data): pick an emoji, tap to place it, then drag it straight away, with no other button first (adding stops by itself)
-- [ ] adding: the glowing emoji circle and × sit in the bottom right beside the timeline, easy to hit with a thumb, not over the timeline. tap empty space several times (one emoji each, nothing selected). tap one of them → the circles go, it's selected. tap empty space → it only deselects, nothing appears
+- [ ] adding: the glowing emoji circle and × sit side by side, centred just above the timeline pill, easy to hit with a thumb and not overlapping the pill. tap empty space several times (one emoji each, nothing selected). tap one of them → the circles go, it's selected. tap empty space → it only deselects, nothing appears
 - [ ] adding again: drag an existing emoji → adding stops and it moves straight away. no extra emoji appears when a drag starts slightly off
 - [ ] not adding: drag an emoji that isn't selected → it's selected and moves in one go (and the 🗑️ shows). drag a group the same way. drag a locked emoji → the view pans instead
 - [ ] not adding: drag empty space with one finger → the view pans. tap, double-tap and tap rapidly on empty space → nothing new appears, the selection just clears

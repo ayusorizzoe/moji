@@ -4287,13 +4287,15 @@ body[data-preview="true"] .control-bar--placer {
   visibility: hidden;
 }
 
-/* adding and drawing (0.0.6): two floating circles in the bottom right,
-   on the timeline's row so the canvas keeps all its room. the emoji in
-   use glows softly in the primary blue (the tool is on; a tap changes the
-   emoji); × ends the tool. the same for adding and drawing. */
+/* adding and drawing (0.0.6): two floating circles, centred just above
+   the timeline pill. the emoji in use glows softly in the primary blue
+   (the tool is on; a tap changes the emoji); × ends the tool. the same
+   for adding and drawing. */
 .control-bar--placer {
-  right: calc(var(--safe-right, 0px) + var(--edge-offset));
-  bottom: calc(var(--safe-bottom) + var(--edge-offset));
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  justify-content: center;
   z-index: 2;
 }
 
@@ -4359,14 +4361,6 @@ body[data-preview="true"] .control-bar--placer {
   stroke-width: 2.4;
 }
 
-/* the narrowest phones: no room beside the timeline pill, so × sits
-   above the emoji */
-@media (max-width: 359px) {
-  .placer {
-    flex-direction: column-reverse;
-  }
-}
-
 @media (hover: hover) {
   .placer__change:hover {
     box-shadow:
@@ -4386,11 +4380,9 @@ body[data-preview="true"] .control-bar--placer {
   outline-offset: 2px;
 }
 
-/* the narrowest phones: toasts go above the stacked circles */
-@media (max-width: 359px) {
-  body[data-placing="true"] .control-bar--toast {
-    bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--control-size) + 44px + 2 * var(--space-2));
-  }
+/* while adding or drawing, toasts go above the two circles */
+body[data-placing="true"] .control-bar--toast {
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--control-size) + 2 * var(--space-3));
 }
 
 .control-bar--toast {

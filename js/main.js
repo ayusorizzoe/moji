@@ -9576,9 +9576,9 @@
     };
 
     if (dom.placer.contains(anchor)) {
-      // above the two circles, flush with their right edge
+      // above the two circles, centred on them
       const shape = dom.placer.getBoundingClientRect();
-      x = shape.right - width;
+      x = shape.left + (shape.width - width) / 2;
       y = shape.top - height - gap;
     } else if (dom.timeline.contains(anchor)) {
       // above the whole timeline, never over its slider
