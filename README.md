@@ -10,7 +10,8 @@ moji is a mobile-first emoji art editor that runs in the browser. there is nothi
 
 - **emoji art** on a canvas of any shape (9:16 to start, square, wide or a custom size), on any background color or a transparent one.
 - **drawings made of emoji:** draw a line with your finger and moji spreads an emoji evenly along it. hold still at the end and a wobbly circle, square, triangle or star becomes a clean one.
-- **patterns and arrangements:** duplicate, mirror, reflect, repeat in a line, a grid or around a point, group, line up and space evenly.
+- **patterns and arrangements:** duplicate, flip, mirror, array in a line, a grid or around a point, group, line up and space evenly, reaching as far beyond the canvas as you like. optional 🧲 snapping centres things on the canvas and turns them in 15° steps.
+- **dense compositions:** select more by drawing loops around overlapping emoji, open a group to change part of it without taking it apart, and tell groups apart by their real shape in the layers.
 - **layers:** stack, lock, hide and reorder emoji.
 - **animations:** the timeline remembers every step, so your artwork can play back the way it was made. branches let you try another direction without losing the first.
 - an **emoji library** to browse by collection and color, with search, favorites and a fresh lucky draw every day.
@@ -19,7 +20,7 @@ moji is a mobile-first emoji art editor that runs in the browser. there is nothi
 
 1. tap 🎨 for the tools, then **+ add** and pick an emoji.
 2. tap the canvas to place it, as many times as you like. the glowing circle above the timeline shows the emoji you're adding; tap it to pick another, or **×** to stop.
-3. drag any emoji to move it. pinch to resize and twist to rotate (with a mouse, use the dots on its corner and top). tap a selected emoji for its menu of creative tools.
+3. drag any emoji to move it. pinch to resize and twist to rotate (with a mouse, use the dots on its corner and top). tap a selected emoji for its menu of creative tools. the pill above the timeline shows what is selected; its **×** steps back out.
 4. **✍︎ draw** works the same way: draw with your finger, then keep the result or cancel it.
 5. **↶ undo**, **↷ redo**, the **⏳ timeline** and **🌿 branches** take you back to any moment.
 6. **💌 export** saves a png image, an mp4 or gif animation, or an editable `.moji` project.

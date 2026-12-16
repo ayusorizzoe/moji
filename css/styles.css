@@ -508,6 +508,52 @@ body[data-canvas-button="true"] .control-button--help::after {
   inset: -8px -10px -14px -8px;
 }
 
+/* 🧲 magnetic alignment (0.1.0): beside ❓, the same round glass button.
+   on, it takes the primary blue: a soft tint and a ring, as the emoji in
+   use does while adding */
+.control-bar--help {
+  gap: var(--space-2);
+}
+
+.control-button--magnet {
+  position: relative;
+  width: var(--control-size);
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fade) ease, box-shadow var(--duration-fade) ease;
+}
+
+.control-button--magnet[aria-pressed="true"] {
+  background: rgba(23, 31, 48, 0.72);
+  box-shadow:
+    var(--glass-highlight),
+    inset 0 0 0 1.5px var(--color-accent),
+    0 0 14px 2px rgba(139, 205, 242, 0.38),
+    var(--shadow-float);
+}
+
+.control-button--magnet .emoji-icon {
+  opacity: 0.72;
+  transition: opacity var(--duration-fade) ease;
+}
+
+.control-button--magnet[aria-pressed="true"] .emoji-icon {
+  opacity: 1;
+}
+
+.control-button--magnet:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* at 75% beside the canvas button it keeps a touch target of about 44px */
+body[data-canvas-button="true"] .control-button--magnet::after {
+  content: "";
+  position: absolute;
+  inset: -8px -10px -14px -4px;
+}
+
 /* on narrow screens the expanded tools need this corner; ❓ steps aside */
 body[data-tools-cover="true"] .control-bar--help {
   opacity: 0;
@@ -1420,15 +1466,21 @@ body[data-transforming="true"] .controls * {
   line-height: 1;
 }
 
-/* a group shows up to three of its emoji, fanned */
-.layer-row__thumb--group span {
-  position: absolute;
-  font-size: 15px;
+/* a group shows its real arrangement (0.1.0), drawn by js and fitted
+   whole in a quiet rounded square */
+.layer-row__thumb--group {
+  border-radius: 8px;
+  background: var(--color-fill-subtle);
 }
 
-.layer-row__thumb--group span:nth-child(1) { left: 0; top: 2px; }
-.layer-row__thumb--group span:nth-child(2) { left: 8px; top: 9px; }
-.layer-row__thumb--group span:nth-child(3) { left: 14px; top: 0; }
+.group-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
 
 /* names take up to two lines in a smaller size rather than being cut to a
    few letters on narrow phones */
@@ -3253,6 +3305,15 @@ body:not([data-input="mouse"]) .only-mouse {
   transform: none;
 }
 
+/* closing (it fades for a moment before it is hidden): taps already go
+   through it, so a loop or a tap made right after choosing an action
+   reaches the canvas underneath */
+.bubble:not(.is-open),
+.overlap:not(.is-open),
+.control-bar--status:not(.is-open) .status {
+  pointer-events: none;
+}
+
 .bubble__body {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3438,6 +3499,29 @@ body:not([data-input="mouse"]) .only-mouse {
 .art__tick { border-top: 2px solid var(--color-accent); border-radius: 1px; }
 .art__vtick { border-left: 2px solid var(--color-accent); border-radius: 1px; }
 .art__box { border: 1.5px dashed var(--color-ink-faint); border-radius: 8px; }
+.art__dbox { border: 1.5px dashed var(--color-accent); border-radius: 7px; }
+.art__loop { border: 1.5px dashed var(--color-accent); border-radius: 50% 46% 52% 44%; background: rgba(139, 205, 242, 0.1); }
+.art__lasso {
+  position: absolute;
+  left: 7px;
+  top: 1px;
+  width: 42px;
+  height: 42px;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.3;
+  stroke-dasharray: 2.2 1.6;
+  stroke-linecap: round;
+  z-index: 5;
+}
+
+/* select more changes the selection, the rows below change the artwork */
+.bubble__divider {
+  height: 1px;
+  margin: 3px 10px;
+  border: 0;
+  background: var(--color-fill);
+}
 
 /* the bubble button at the selection's corner: kept for the keyboard only
    (it shows when tabbed to). fingers and the mouse tap the selection
@@ -3534,17 +3618,73 @@ body:not([data-input="mouse"]) .only-mouse {
   line-height: 1;
 }
 
-.overlap__thumb.layer-row__thumb--group {
+.overlap__thumb--group {
   display: block;
+  overflow: hidden;
 }
 
-.overlap__thumb.layer-row__thumb--group span {
-  font-size: 17px;
+/* choosing several (0.1.0): the head's "select several" / "done", and a
+   check circle on every row, as in the layers panel */
+.overlap__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 4px 4px 0;
 }
 
-.overlap__thumb.layer-row__thumb--group span:nth-child(1) { left: 3px; top: 4px; }
-.overlap__thumb.layer-row__thumb--group span:nth-child(2) { left: 11px; top: 13px; }
-.overlap__thumb.layer-row__thumb--group span:nth-child(3) { left: 17px; top: 2px; }
+.overlap__head .overlap__title {
+  margin-bottom: 2px;
+}
+
+.overlap__several {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--color-fill-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.overlap__several[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.overlap__check {
+  display: none;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--color-ink-faint);
+}
+
+.overlap[data-multi="true"] .overlap__check {
+  display: grid;
+  place-items: center;
+}
+
+.overlap[data-multi="true"] .overlap__item[aria-checked="true"] .overlap__check {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+
+.overlap[data-multi="true"] .overlap__item[aria-checked="true"] .overlap__check::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border-left: 2px solid var(--color-on-accent);
+  border-bottom: 2px solid var(--color-on-accent);
+  transform: rotate(-45deg);
+}
 
 /* drag to delete: a quiet midnight-blue disc that turns to the danger
    red, and grows a little, when the dragged emoji is over it */
@@ -4092,6 +4232,36 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   transform: none;
 }
 
+/* typing a number (0.1.0): the keyboard covers the lower screen, but the
+   layout keeps its height (the visual viewport shrinks, see
+   updateKeyboardInset). the sheet sits right on the keyboard and may use
+   the space above it up to the top controls; the timeline steps aside
+   while the keyboard is up, so cancel and keep it stay clear */
+body[data-keyboard="true"][data-preview="true"] .control-bar--adjust {
+  bottom: calc(var(--safe-bottom) + var(--space-2));
+}
+
+body[data-keyboard="true"][data-preview="true"] .adjust {
+  max-height: calc(var(--view-height) - var(--safe-bottom) - var(--safe-top) - var(--control-size) - 2 * var(--edge-offset) - var(--space-2) - var(--space-3));
+}
+
+/* very little room (landscape): the whole sheet scrolls, so the number
+   and keep it can always be reached */
+body[data-keyboard="true"][data-preview="true"] .adjust {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+body[data-keyboard="true"][data-preview="true"] .adjust__controls {
+  flex: none;
+  overflow: visible;
+}
+
+body[data-keyboard="true"][data-preview="true"] .control-bar--timeline {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .adjust__head {
   display: flex;
   align-items: center;
@@ -4149,23 +4319,77 @@ body[data-tools-cover="true"] .canvas-label[data-inside="true"] {
   font-variant-numeric: tabular-nums;
 }
 
-.adjust-range__value:empty {
+/* a quantity's number: a quiet field that looks like the value until
+   touched. 16px, so ios safari doesn't zoom the page when it gets focus */
+.adjust-range__number {
+  width: 4.2ch;
+  min-height: 24px;
+  margin: 0 0 0 -4px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--color-fill-subtle);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: left;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+
+.adjust-range__number:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
+  background: var(--color-fill);
+}
+
+.adjust-range__value:empty:not(input) {
   display: none;
 }
 
+/* − and + are drawn (svg), not typed: atkinson's minus and plus sit
+   about 1.3px below the middle of a line-height: 1 box (the font's ascent
+   and descent are uneven), so typed signs looked low in their circles. a
+   drawn stroke in a grid cell centres exactly, at any size and pixel
+   ratio. the ::after gives a 44 × 38px touch target around the circle */
 .adjust-step {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 32px;
   height: 32px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--color-fill);
   color: var(--color-ink);
-  font: inherit;
-  font-size: 18px;
-  font-weight: var(--font-weight-bold);
-  line-height: 1;
+  line-height: 0;
   cursor: pointer;
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.adjust-step::after {
+  content: "";
+  position: absolute;
+  inset: -6px -3px;
+}
+
+.adjust-step .icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.4;
+}
+
+/* at the real limit: still answers (with a caption), but looks spent */
+.adjust-step.is-limit {
+  color: var(--color-ink-faint);
+  background: var(--color-fill-subtle);
 }
 
 .adjust-step:active {
@@ -4381,6 +4605,147 @@ body[data-preview="true"] .control-bar--placer {
 .placer button:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+/* the status pill (0.1.0): "18 selected ×", "lasso · 18 selected ×",
+   "editing group ×". one frosted pill in the adding circles' place; the
+   whole pill is the button (a big target), × says what it does */
+.control-bar--status {
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + var(--space-3));
+  justify-content: center;
+  z-index: 2;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: calc(100vw - 2 * var(--edge-offset));
+  padding: 0 4px 0 18px;
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: 700;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  transform: translateY(8px) scale(0.94);
+  transition:
+    opacity var(--duration-fade) ease,
+    transform var(--duration-morph) var(--ease-spring),
+    background-color var(--duration-fade) ease;
+}
+
+.control-bar--status.is-open .status {
+  opacity: 1;
+  transform: none;
+}
+
+/* selecting more: the lasso lights up and the pill turns deep blue with
+   an accent ring, so it reads as a mode, not just a count */
+.status__lasso {
+  display: none;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.8;
+  stroke-dasharray: 3 2.2;
+  stroke-linecap: round;
+}
+
+.status[data-state="lasso"] {
+  padding-left: 14px;
+  background: rgba(23, 31, 48, 0.82);
+  box-shadow:
+    var(--glass-highlight),
+    inset 0 0 0 1.5px var(--color-accent),
+    0 0 18px rgba(139, 205, 242, 0.28),
+    var(--shadow-float);
+}
+
+.status[data-state="lasso"] .status__lasso {
+  display: block;
+}
+
+.status__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* × : a 36px round button inside the 44px pill; its ::after reaches the
+   pill's full height and a little beyond for an easy touch target */
+.status__x {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-fill);
+  color: var(--color-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fade) ease, transform var(--duration-press) var(--ease-out);
+}
+
+.status__x::after {
+  content: "";
+  position: absolute;
+  inset: -6px -6px -6px -8px;
+}
+
+.status__x .icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.4;
+}
+
+.status[data-state="lasso"] .status__x {
+  background: var(--color-accent);
+  color: #0b1a33;
+}
+
+.status__x:active {
+  transform: scale(0.9);
+}
+
+@media (hover: hover) {
+  .status__x:hover {
+    background: var(--color-fill-pressed);
+  }
+  .status[data-state="lasso"] .status__x:hover {
+    background: var(--color-accent);
+    filter: brightness(1.08);
+  }
+}
+
+.status__x:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* out of the way while something is being moved, resized or turned */
+body[data-transforming="true"] .control-bar--status .status {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* while the pill shows, toasts go above it too */
+body[data-status="true"] .control-bar--toast {
+  bottom: calc(var(--safe-bottom) + var(--edge-offset) + var(--timeline-height) + 44px + 2 * var(--space-3));
 }
 
 /* while adding or drawing, toasts go above the two circles */

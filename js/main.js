@@ -665,14 +665,21 @@
     outsideAlpha = overflowAlpha(rect);
     const scale = view.scale;
     const visible = [];
+    const dimmed = Boolean(groupEdit.id) && shown === doc && !timeline.open;
     for (const object of shown.objects) {
       if (object.hidden) continue;
       const px = object.size * scale;
       const sx = object.x * scale + view.tx;
       const sy = object.y * scale + view.ty;
       if (sx + px < 0 || sx - px > viewportWidth || sy + px < 0 || sy - px > viewportHeight) continue;
-      // over the 🗑️, what is being dragged fades (interface only)
-      const drawn = trash.armed && selection.ids.has(object.id) ? { ...object, alpha: 0.4 } : object;
+      // over the 🗑️, what is being dragged fades; while a group is being
+      // edited the rest of the artwork dims (interface only, both)
+      let drawn = trash.armed && selection.ids.has(object.id) ? { ...object, alpha: 0.4 } : object;
+      if (dimmed) {
+        const fade = object.groupId !== groupEdit.id ? GROUP_EDIT_DIM
+          : selection.ids.size && !selection.ids.has(object.id) ? GROUP_EDIT_UNSELECTED : 1;
+        if (fade < 1) drawn = { ...drawn, alpha: (drawn.alpha === undefined ? 1 : drawn.alpha) * fade };
+      }
       visible.push({ object: drawn, px, sx, sy, overflows: sx - px < x0 || sx + px > x1 || sy - px < y0 || sy + px > y1 });
     }
     ctx.save();
@@ -695,15 +702,21 @@
     // the hint on an empty artwork, then the selection outline and handles
     // (interface only: drawn on the stage, never in exports or thumbnails)
     drawEmptyHint(ctx, x0, y0, x1, y1, background);
+    if (dimmed) drawGroupEditOutline(ctx);
     if (!timeline.open && selection.ids.size) drawSelection(ctx);
+    drawMagnetMarks(ctx);
+    drawLasso(ctx);
     drawPreview(ctx, x0, y0, x1, y1);
     drawStrokeTrace(ctx);
+    // adaptive sliders follow the view (zooming out reaches further)
+    if (preview.kind) syncAdjustSheet();
 
     updateGrid();
     positionCanvasLabel(rect);
     if (openPanel === 'canvas') positionCanvasPanel();
     if (menuOpen) positionObjectMenu();
     positionBubbleTrigger();
+    updateStatus();
     if (layers.open) {
       renderLayers();
       positionLayersPanel();
@@ -886,7 +899,7 @@
     const hits = [];
     for (let i = doc.objects.length - 1; i >= 0; i -= 1) {
       const object = doc.objects[i];
-      if (!isSelectable(object)) continue; // hidden and locked layers ignore the canvas
+      if (!isEligible(object)) continue; // hidden and locked layers ignore the canvas (and the rest, inside a group)
       let dx = point.x - object.x;
       let dy = point.y - object.y;
       if (object.rotation) {
@@ -932,6 +945,7 @@
     updateClearButton();
     syncCanvasPanel();
     syncSelection();
+    syncGroupEdit();
     requestRender();
     scheduleSave();
   }
@@ -951,6 +965,9 @@
      each completed drag, resize or rotation is one 'transform-objects' op.
      ======================================================================== */
 
+  // lasso selection (0.1.0, see "the lasso" below)
+  const lasso = { active: false, stroke: null };
+
   const selection = {
     ids: new Set(),
     editing: false,
@@ -960,12 +977,34 @@
   let transform = null;
   let keepFrameOnSync = false;
 
-  const unitKey = (o) => (o.groupId ? 'g:' + o.groupId : 'o:' + o.id);
+  /* editing a group (0.1.0)
+     ------------------------------------------------------------------------
+     "edit group" in a group's bubble opens it without taking it apart: its
+     members can then be tapped, lassoed, moved, resized, turned, mirrored,
+     restacked and deleted one by one or several at a time, and they stay
+     members of the same group, in the same place in the stacking order.
+     the rest of the artwork dims a little and can't be selected meanwhile;
+     a dashed outline shows the group's edge and the status pill says
+     "editing group ×". × steps back out (see stepOut). entering and
+     leaving are interface only: no history step; the changes made inside
+     are ordinary undo steps. groups are one level deep in moji, so there
+     is never a group inside a group to open. */
+  const groupEdit = { id: null };
+
+  // what moves and selects as one: a whole group, except inside the group
+  // being edited, where each member is its own
+  const unitKey = (o) => (o.groupId && o.groupId !== groupEdit.id ? 'g:' + o.groupId : 'o:' + o.id);
 
   // an object together with the rest of its group
   function unitIds(object) {
-    if (!object.groupId) return [object.id];
+    if (!object.groupId || object.groupId === groupEdit.id) return [object.id];
     return doc.objects.filter((o) => o.groupId === object.groupId && isSelectable(o)).map((o) => o.id);
+  }
+
+  // what a tap, a hold or a lasso on the canvas can reach: visible,
+  // unlocked emoji (inside a group being edited, only its members)
+  function isEligible(object) {
+    return isSelectable(object) && (!groupEdit.id || object.groupId === groupEdit.id);
   }
 
   function selectedObjects() {
@@ -1008,6 +1047,12 @@
     // paste, a kept drawing…) ends adding or drawing: the creative tool
     // steps aside as soon as editing begins
     if (ids.length && mode !== 'idle') finishPlacing({ select: false });
+    // selecting something outside the group being edited (the layers
+    // panel, a paste) leaves the group
+    if (groupEdit.id && [...ids].some((id) => {
+      const o = doc.objects[findObjectIndex(id)];
+      return !o || o.groupId !== groupEdit.id;
+    })) leaveGroupEdit();
     if (preview.kind && (ids.length !== selection.ids.size || ids.some((id) => !selection.ids.has(id)))) cancelPreview();
     selection.ids = new Set(ids);
     // every selection is fully editable (move, resize, rotate, menu); the
@@ -1049,6 +1094,147 @@
     if (!keepFrameOnSync || !selection.frame) selection.frame = computeFrame();
     keepFrameOnSync = false;
     if (menuOpen) updateObjectMenu();
+  }
+
+  // while a group is edited: the rest of the artwork shows at this much,
+  // and, once some members are selected, the group's other members at
+  // this much (selected members and an unselected group stay whole)
+  const GROUP_EDIT_DIM = 0.3;
+  const GROUP_EDIT_UNSELECTED = 0.6;
+
+  // the members of the group being edited, in stacking order
+  function groupEditMembers() {
+    return groupEdit.id ? doc.objects.filter((o) => o.groupId === groupEdit.id) : [];
+  }
+
+  function enterGroupEdit(groupId) {
+    if (!groupId || !doc.objects.some((o) => o.groupId === groupId)) return;
+    cancelPreview();
+    closeObjectMenu();
+    closeOverlapMenu();
+    endLasso();
+    groupEdit.id = groupId;
+    setSelection([]);
+    lastTap = null;
+    requestRender();
+  }
+
+  // quietly, with no change to the selection (setSelection uses it)
+  function leaveGroupEdit() {
+    if (!groupEdit.id) return false;
+    groupEdit.id = null;
+    requestRender();
+    return true;
+  }
+
+  function exitGroupEdit() {
+    if (!groupEdit.id) return false;
+    closeObjectMenu();
+    closeOverlapMenu();
+    endLasso();
+    leaveGroupEdit();
+    clearSelection();
+    return true;
+  }
+
+  // a group that no longer exists (undone, deleted, another branch) can't
+  // be edited any more
+  function syncGroupEdit() {
+    if (groupEdit.id && !doc.objects.some((o) => o.groupId === groupEdit.id)) {
+      endLasso();
+      leaveGroupEdit();
+    }
+  }
+
+  // the group's edge: a quiet dashed outline around its members
+  function drawGroupEditOutline(ctx) {
+    const members = groupEditMembers().filter((o) => !o.hidden);
+    if (!members.length) return;
+    const b = boundsOf(members);
+    const a = worldToScreen(b.minX, b.minY);
+    const z = worldToScreen(b.maxX, b.maxY);
+    const pad = 10;
+    ctx.save();
+    roundedRect(ctx, a.x - pad, a.y - pad, z.x - a.x + pad * 2, z.y - a.y + pad * 2, 12);
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(6, 10, 20, 0.3)';
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(139, 205, 242, 0.9)'; // --jelly-blue
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* the status pill and × (0.1.0)
+     ------------------------------------------------------------------------
+     zoomed into dense artwork there may be no empty space left to tap, and
+     a tap would only select something else. so whenever a selection, a
+     lasso or a group being edited needs a way out, a small pill above the
+     timeline says what is going on and its × steps back out, one level at
+     a time: lassoing ends (what it chose stays selected), then the
+     selection clears, then the group closes. × never touches the artwork
+     and never reaches what is under it. adding and drawing keep their own
+     two circles; drawings, repeats and reflections keep cancel and keep it.
+     escape does the same as ×. */
+  let statusKey = '';
+
+  function statusState() {
+    if (timeline.open || preview.kind || mode !== 'idle' || welcome.open || tour.step || !libraryReady) return null;
+    if (lasso.active) return 'lasso';
+    if (selection.ids.size) return 'selected';
+    if (groupEdit.id) return 'group';
+    return null;
+  }
+
+  function updateStatus() {
+    const state = statusState();
+    const count = state ? selectedUnitCount() : 0;
+    const key = state ? state + ':' + count : '';
+    if (key === statusKey) return;
+    statusKey = key;
+    document.body.dataset.status = String(Boolean(state));
+    const bar = dom.statusBar;
+    if (!state) {
+      if (!bar.hidden && bar.classList.contains('is-open')) hideAnimated(bar);
+      return;
+    }
+    const text = state === 'lasso' ? `select more · ${count} selected` : state === 'selected' ? `${count} selected` : 'editing group';
+    const label = state === 'lasso' ? `stop selecting more, ${count} selected`
+      : state === 'selected' ? `clear the selection, ${count} selected` : 'stop editing the group';
+    dom.status.dataset.state = state;
+    dom.statusText.textContent = text;
+    dom.statusX.setAttribute('aria-label', label);
+    if (bar.hidden || !bar.classList.contains('is-open')) showAnimated(bar);
+  }
+
+  // one level out: lassoing, then the selection, then the group
+  function endLasso() {
+    if (!lasso.active) return false;
+    lasso.active = false;
+    lasso.stroke = null;
+    document.body.dataset.lasso = 'false';
+    return true;
+  }
+
+  function stepOut() {
+    closeObjectMenu();
+    closeOverlapMenu();
+    if (lasso.active) {
+      endLasso();
+      requestRender();
+      return true;
+    }
+    if (selection.ids.size) {
+      clearSelection();
+      return true;
+    }
+    return exitGroupEdit();
+  }
+
+  function onStatusClick() {
+    closePanel();
+    stepOut();
   }
 
   // the outline as drawn on screen (never smaller than MIN_FRAME_SIZE)
@@ -1097,7 +1283,7 @@
   }
 
   function hitHandle(x, y) {
-    if (!selection.editing || outlineStyle !== 'box') return null;
+    if (!selection.editing || outlineStyle !== 'box' || lasso.active) return null;
     const h = handlePositions();
     if (!h) return null;
     if (Math.hypot(x - h.rotate.x, y - h.rotate.y) <= HANDLE_RADIUS) return 'rotate';
@@ -1155,7 +1341,7 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (selection.editing) {
+    if (selection.editing && !lasso.active) {
       // rotation stem and handles
       ctx.beginPath();
       ctx.moveTo(0, -f.h / 2);
@@ -1297,6 +1483,12 @@
       frame0: { ...selection.frame },
       index: new Map(doc.objects.map((o, i) => [o.id, i])),
       changed: false,
+      // magnetic alignment (interface only): which centre lines the
+      // selection has caught on, the angle it has caught at, and its own
+      // orientation when this gesture (or its latest finger) began
+      snap: { x: false, y: false, angle: null },
+      angle0: referenceAngle(objects),
+      turning: false,
     };
     closeObjectMenu();
     document.body.dataset.transforming = 'true';
@@ -1312,10 +1504,36 @@
       return [id, { x: o.x, y: o.y, size: o.size, rotation: o.rotation }];
     }));
     transform.frame0 = { ...selection.frame };
+    transform.angle0 = referenceAngle([...transform.start.keys()].map((id) => doc.objects[transform.index.get(id)]));
+    transform.snap.angle = null;
   }
 
-  function applyTransform(dx, dy, scale, theta) {
+  // options: move (the gesture moves the selection: it may catch on the
+  // canvas's centre lines) and turn (it turns it: it may catch every 15°)
+  function applyTransform(dx, dy, scale, theta, options = {}) {
     if (!transform) return;
+    if (magnetOn) {
+      const f = transform.frame0;
+      if (options.move) {
+        const x = magnetLine(f.cx + dx, transform.snap.x);
+        transform.snap.x = x !== null;
+        if (x !== null) dx = x - f.cx;
+        const y = magnetLine(f.cy + dy, transform.snap.y);
+        transform.snap.y = y !== null;
+        if (y !== null) dy = y - f.cy;
+      }
+      if (options.turn && (transform.turning || Math.abs(theta) > TURN_NOTICE)) {
+        const caught = magnetAngle(transform.angle0 + theta, transform.snap.angle);
+        transform.snap.angle = caught;
+        if (caught !== null) theta = caught - transform.angle0;
+      }
+    }
+    // a pinch counts as turning once it has turned a little (the angle
+    // shows from then on); before that it only moves and resizes
+    if (options.turn && (transform.turning || Math.abs(theta) > TURN_NOTICE)) {
+      transform.turning = true;
+      transform.angle = transform.angle0 + theta;
+    }
     let lo = 0;
     let hi = Infinity;
     transform.start.forEach((t) => {
@@ -1375,6 +1593,139 @@
   }
 
 
+  /* magnetic alignment (0.1.0)
+     ------------------------------------------------------------------------
+     🧲 (beside ❓) turns it on and off; off until turned on, remembered on
+     this device. while it is on, a selection being moved (one emoji, a
+     group or several) catches on the artwork canvas's centre lines: its
+     centre stops on the vertical line, the horizontal line or both (the
+     exact centre), keeps sliding freely along a line it has caught on, and
+     lets go once the finger has gone clearly past it. distances are
+     measured on screen, so it feels the same at any zoom, and letting go
+     needs more than catching did, so it never flickers at the edge.
+     turning catches every 15° of the selection's own orientation (not of
+     the turn so far), with the angle shown while turning; anything in
+     between is still free to choose. a group or several emoji catch as a
+     whole: their arrangement never changes. the guides and the angle are
+     interface only: never in the artwork, its history, a thumbnail or an
+     export, and a magnetic move is still one ordinary undo step.
+     ======================================================================== */
+
+  const MAGNET_KEY = 'moji.magnet';
+  const SNAP_CATCH = 8;                       // screen px from a centre line
+  const SNAP_RELEASE = 18;                    // screen px past it to let go
+  const ANGLE_STEP = Math.PI / 12;            // 15°
+  const ANGLE_CATCH = (3.5 * Math.PI) / 180;
+  const ANGLE_RELEASE = (6.5 * Math.PI) / 180;
+  const TURN_NOTICE = (2 * Math.PI) / 180;    // a pinch turning less than this is not turning
+  let magnetOn = readMagnet();
+
+  function readMagnet() {
+    try { return localStorage.getItem(MAGNET_KEY) === 'on'; } catch (e) { return false; }
+  }
+
+  // its words say the state it is in: "snap on" / "snap off"
+  function syncMagnetButton() {
+    const words = magnetOn ? 'snap on' : 'snap off';
+    dom.magnetButton.setAttribute('aria-pressed', String(magnetOn));
+    dom.magnetButton.setAttribute('aria-label', words);
+    dom.magnetButton.dataset.name = words;
+    dom.magnetButton.title = words;
+  }
+
+  function toggleMagnet() {
+    magnetOn = !magnetOn;
+    try { localStorage.setItem(MAGNET_KEY, magnetOn ? 'on' : 'off'); } catch (e) { /* not kept */ }
+    syncMagnetButton();
+    showCaption(magnetOn ? 'snap on' : 'snap off', dom.magnetButton);
+  }
+
+  // where a centre on one axis is held (0: the canvas's centre line, as
+  // artwork coordinates start at the canvas centre), or null when free
+  function magnetLine(center, caught) {
+    const distance = Math.abs(center) * view.scale;
+    return distance <= (caught ? SNAP_RELEASE : SNAP_CATCH) ? 0 : null;
+  }
+
+  // the angle a turning selection is held at, or null when free
+  function magnetAngle(angle, caught) {
+    if (caught !== null && Math.abs(angle - caught) <= ANGLE_RELEASE) return caught;
+    const nearest = Math.round(angle / ANGLE_STEP) * ANGLE_STEP;
+    return Math.abs(angle - nearest) <= ANGLE_CATCH ? nearest : null;
+  }
+
+  // the selection's own orientation: one emoji's turn; several that all
+  // face the same way (a drawing, a repeat), their shared turn; otherwise
+  // the outline's
+  function referenceAngle(objects) {
+    if (objects.length === 1) return objects[0].rotation || 0;
+    const first = objects.length ? objects[0].rotation || 0 : 0;
+    const same = objects.every((o) => {
+      const d = ((o.rotation || 0) - first) % (Math.PI * 2);
+      return Math.abs(d) < 1e-4 || Math.abs(Math.abs(d) - Math.PI * 2) < 1e-4;
+    });
+    return same ? first : (selection.frame ? selection.frame.angle : 0);
+  }
+
+  // the guides along the canvas's centre lines while caught, and the angle
+  // while turning (drawn on the stage only)
+  function drawMagnetMarks(ctx) {
+    if (!transform || !magnetOn) return;
+    const rect = canvasScreenRect();
+    const origin = worldToScreen(0, 0);
+    ctx.save();
+    ctx.lineCap = 'round';
+    const guide = (x0, y0, x1, y1) => {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.strokeStyle = 'rgba(6, 10, 20, 0.35)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(139, 205, 242, 0.95)'; // --jelly-blue
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    };
+    const top = Math.max(0, rect.y);
+    const bottom = Math.min(viewportHeight, rect.y + rect.h);
+    const left = Math.max(0, rect.x);
+    const right = Math.min(viewportWidth, rect.x + rect.w);
+    if (transform.snap.x) guide(origin.x, top, origin.x, bottom);
+    if (transform.snap.y) guide(left, origin.y, right, origin.y);
+    ctx.restore();
+    if (transform.turning && selection.frame) drawAngleBadge(ctx);
+  }
+
+  let badgeFont = null;
+
+  function drawAngleBadge(ctx) {
+    const b = selectionScreenBounds();
+    if (!b) return;
+    const turns = transform.angle / (Math.PI * 2);
+    const degrees = Math.round((turns - Math.floor(turns)) * 360) % 360;
+    const text = degrees + '°';
+    if (!badgeFont) badgeFont = `700 13px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.save();
+    ctx.font = badgeFont;
+    const w = Math.ceil(ctx.measureText(text).width) + 18;
+    const h = 24;
+    const x = Math.min(Math.max(b.cx - w / 2, 8), viewportWidth - w - 8);
+    const y = Math.min(Math.max(b.top - h - 10, safe.top + 8), viewportHeight - h - 8);
+    roundedRect(ctx, x, y, w, h, h / 2);
+    const caught = transform.snap.angle !== null;
+    ctx.fillStyle = caught ? 'rgba(139, 205, 242, 0.95)' : 'rgba(35, 46, 67, 0.9)';
+    ctx.shadowColor = 'rgba(6, 10, 20, 0.4)';
+    ctx.shadowBlur = 6;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = caught ? '#171F30' : '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+    ctx.restore();
+  }
+
+
   /* 7c. object menu, grouping and stacking
      ------------------------------------------------------------------------
      while editing, tapping the selection opens a compact menu of actions
@@ -1389,8 +1740,35 @@
 
   // the new stacking order (ids, bottom to top) or null if nothing changes.
   // the selection moves as one block; another group counts as one step.
+  // inside a group being edited, its members restack among themselves:
+  // the group keeps its place among everything else
   function stackingOrder(action) {
     const objects = doc.objects;
+    const ids = objects.map((o) => o.id);
+    let order;
+    if (groupEdit.id) {
+      const slots = [];
+      const members = [];
+      objects.forEach((o, i) => {
+        if (o.groupId === groupEdit.id) {
+          slots.push(i);
+          members.push(o);
+        }
+      });
+      const inner = restack(members, action, false);
+      if (inner) {
+        order = objects.slice();
+        slots.forEach((slot, k) => { order[slot] = inner[k]; });
+      }
+    } else order = restack(objects, action, true);
+    if (!order) return null;
+    const next = order.map((o) => o.id);
+    return next.every((id, i) => id === ids[i]) ? null : next;
+  }
+
+  // the same objects in their new order, or null. withGroups: another
+  // group counts as one step
+  function restack(objects, action, withGroups) {
     const ids = objects.map((o) => o.id);
     const selected = objects.filter((o) => selection.ids.has(o.id));
     if (selected.length === 0) return null;
@@ -1405,7 +1783,7 @@
       const above = objects.slice(top + 1).find((o) => !selection.ids.has(o.id));
       if (!above) return null;
       let limit = indexOf.get(above.id);
-      if (above.groupId) {
+      if (withGroups && above.groupId) {
         objects.forEach((o, i) => { if (o.groupId === above.groupId && !selection.ids.has(o.id)) limit = Math.max(limit, i); });
       }
       const pos = rest.filter((o) => indexOf.get(o.id) <= limit).length;
@@ -1415,15 +1793,13 @@
       const below = objects.slice(0, bottom).reverse().find((o) => !selection.ids.has(o.id));
       if (!below) return null;
       let limit = indexOf.get(below.id);
-      if (below.groupId) {
+      if (withGroups && below.groupId) {
         objects.forEach((o, i) => { if (o.groupId === below.groupId && !selection.ids.has(o.id)) limit = Math.min(limit, i); });
       }
       const pos = rest.filter((o) => indexOf.get(o.id) < limit).length;
       order = rest.slice(0, pos).concat(selected, rest.slice(pos));
     }
-    if (!order) return null;
-    const next = order.map((o) => o.id);
-    return next.every((id, i) => id === ids[i]) ? null : next;
+    return order;
   }
 
   function applyStacking(action) {
@@ -1438,6 +1814,16 @@
   // copied. each paste adds a fresh copy (new ids, new groups) on top of the
   // stack, a step further from the original each time, and selects it.
   let clipboard = null;
+
+  // the group a copy belongs to: inside the group being edited, copies of
+  // its members stay in it; any other group is copied as a new group (one
+  // per original group), so a copy keeps its composition
+  function copyGroupId(o, groupIds) {
+    if (!o.groupId) return undefined;
+    if (o.groupId === groupEdit.id) return o.groupId;
+    if (!groupIds.has(o.groupId)) groupIds.set(o.groupId, createId('group'));
+    return groupIds.get(o.groupId);
+  }
 
   function copySelection() {
     const objects = selectedObjects();
@@ -1459,10 +1845,7 @@
     const groupIds = new Map();
     const copies = clipboard.objects.map((o) => {
       const copy = { ...o, id: createId('obj'), x: o.x + shift, y: o.y + shift, order: nextOrder++, createdAt: Date.now() };
-      if (o.groupId) {
-        if (!groupIds.has(o.groupId)) groupIds.set(o.groupId, createId('group'));
-        copy.groupId = groupIds.get(o.groupId);
-      }
+      if (o.groupId) copy.groupId = copyGroupId(o, groupIds);
       return copy;
     });
     const start = doc.objects.length;
@@ -1500,10 +1883,7 @@
     const groupIds = new Map();
     const copies = objects.map((o) => {
       const copy = { ...o, id: createId('obj'), x: o.x + offset, y: o.y + offset, order: nextOrder++, createdAt: Date.now() };
-      if (o.groupId) {
-        if (!groupIds.has(o.groupId)) groupIds.set(o.groupId, createId('group'));
-        copy.groupId = groupIds.get(o.groupId);
-      }
+      if (o.groupId) copy.groupId = copyGroupId(o, groupIds);
       return copy;
     });
     // the copies sit directly above the topmost original, in the same order
@@ -1599,6 +1979,9 @@
     '⇅': 'M4 10.5V2M1.5 4.5 4 2l2.5 2.5M8 1.5V10M5.5 7.5 8 10l2.5-2.5',
     '·': 'M6 6h0',
   };
+  // the lasso: a dashed loop with its rope trailing down (also in the pill)
+  const LASSO_PATH = 'M12 13.2c4.6 0 8.3-2.4 8.3-5.3S16.6 2.6 12 2.6 3.7 5 3.7 7.9c0 1.6 1.1 3 2.9 4M6.6 11.9c-.9 1.2-.6 2.8.6 3.4 1.4.7 1.2 2.4-.3 3.3-1 .6-1.6 1.6-1.4 2.8';
+  const LASSO_ART = `<svg class="art__lasso" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${LASSO_PATH}"/></svg>`;
   const artSym = (text, x, y) => `<svg class="art__sym" style="left:${x}px;top:${y}px" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="${ARROWS[text] || ''}"/></svg>`;
 
   // the selection's own emoji (its topmost) for scenes about "this emoji"
@@ -1622,6 +2005,8 @@
       case 'repeat': return artScene([[S, 9, 20, 13], [S, 22, 20, 13], [S, 35, 20, 13], [S, 48, 20, 13]]);
       case 'arrange': return artScene([['🟦', 22, 16, 20], [S, 34, 24, 18, { z: 2 }]], artSym('⇅', 50, 20));
       case 'group': return artScene([[S, 20, 20, 16], ['🌸', 37, 20, 16]], artLine('box', 'left:7px;top:6px;width:42px;height:28px'));
+      case 'lasso': return artScene([[S, 22, 16, 11], [S, 33, 13, 11], ['🌸', 29, 22, 10]], LASSO_ART);
+      case 'edit-group': return artScene([[S, 16, 20, 15, { o: 0.45 }], [S, 30, 20, 15], ['🌸', 42, 20, 15, { o: 0.45 }]], artLine('dbox', 'left:21px;top:9px;width:18px;height:22px'));
       case 'ungroup': return artScene([[S, 15, 20, 15], ['🌸', 41, 20, 15]], artLine('box', 'left:4px;top:9px;width:22px;height:22px') + artLine('box', 'left:30px;top:9px;width:22px;height:22px'));
       case 'delete': return artScene([['🗑️', 28, 20, 22]]);
       case 'mirror-x': return artScene([['👉', 14, 20, 18, { o: 0.4 }], ['👉', 42, 20, 18, { fx: -1 }]], artSym('→', 28, 20));
@@ -1649,8 +2034,11 @@
     }
   }
 
+  // 0.1.0 names: flip (in place, was mirror), mirror (a reflected copy,
+  // was make a reflection), array (was repeat). the actions' own ids and
+  // the history's labels keep their old names, so projects are unchanged
   const BUBBLE_TITLES = {
-    mirror: 'mirror', reflect: 'make a reflection', repeat: 'repeat', arrange: 'arrange',
+    mirror: 'flip', reflect: 'mirror', repeat: 'array', arrange: 'arrange',
     lineup: 'line up', spacing: 'space evenly',
   };
 
@@ -1658,7 +2046,9 @@
   function bubbleItems(view) {
     const units = selectedUnitCount();
     const can = (action) => Boolean(stackingOrder(action));
-    const grouped = selectedObjects().some((o) => o.groupId);
+    const grouped = !groupEdit.id && selectedObjects().some((o) => o.groupId);
+    // one whole group selected: it can be opened for editing
+    const oneGroup = !groupEdit.id && units === 1 && grouped;
     switch (view) {
       case 'mirror':
         return [['mirror-x', 'flip side to side'], ['mirror-y', 'flip upside down']];
@@ -1682,13 +2072,18 @@
         return [['space-x', 'side to side'], ['space-y', 'top to bottom']];
       default: {
         const arrangeable = ['forward', 'backward', 'front', 'back'].some(can) || units >= 2;
+        // select more changes the selection, not the artwork: it comes
+        // first, set apart by a quiet divider
         return [
+          ['lasso', 'select more'],
+          'divider',
           ['duplicate', 'duplicate'],
-          ['mirror', 'mirror', true],
-          ['reflect', 'make a reflection', true],
-          ['repeat', 'repeat', true],
+          ['mirror', 'flip', true],
+          ['reflect', 'mirror', true],
+          ['repeat', 'array', true],
           arrangeable && ['arrange', 'arrange', true],
-          units >= 2 && ['group', 'group'],
+          oneGroup && ['edit-group', 'edit group'],
+          !groupEdit.id && units >= 2 && ['group', 'group'],
           grouped && ['ungroup', 'ungroup'],
           ['delete', 'delete'],
         ].filter(Boolean);
@@ -1709,7 +2104,12 @@
         `<span class="bubble__title">${BUBBLE_TITLES[menuView] || ''}</span></div>`;
     }
     html += `<div class="bubble__list${tiles ? ' bubble__list--tiles' : ''}">`;
-    items.forEach(([action, label, opens]) => {
+    items.forEach((item) => {
+      if (item === 'divider') {
+        html += '<hr class="bubble__divider" aria-hidden="true">';
+        return;
+      }
+      const [action, label, opens] = item;
       html += `<button class="bubble__item${action === 'delete' ? ' bubble__item--delete' : ''}" type="button" role="menuitem" data-menu="${action}" data-name="${label}" aria-label="${label}">` +
         bubbleArt(action) + `<span class="bubble__label">${label}</span>` +
         (opens ? '<svg class="icon bubble__more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="10 7 15 12 10 17"/></svg>' : '') +
@@ -1757,40 +2157,47 @@
      emoji). choosing one selects it; it then stays the one a tap reaches,
      even under the others, so a second tap opens its bubble. hidden and
      locked emoji are never listed (as on the canvas). a tap anywhere else
-     closes it without doing anything else. */
+     closes it without doing anything else.
+
+     0.1.0: several at once. "select several" (in its corner) shows a
+     check circle on every row: each tap then adds or takes out that emoji
+     or group and the list stays open, so covered emoji can be gathered
+     without opening it again and again; what was selected before stays
+     selected. done closes it. it opens that way by itself while lassoing
+     or when several things are already selected; otherwise one tap still
+     chooses one, as before. */
   let overlapUnits = null;
+  let overlapMulti = false;
 
   function openOverlapMenu(units, sx, sy) {
     closeObjectMenu();
     overlapUnits = units.map((o) => unitIds(o));
+    overlapMulti = lasso.active || selectedUnitCount() >= 2;
     const list = dom.overlapList;
     list.textContent = '';
     units.forEach((o, i) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'bubble__item overlap__item';
-      button.setAttribute('role', 'menuitem');
       button.dataset.unit = String(i);
+      const check = document.createElement('span');
+      check.className = 'overlap__check';
+      check.setAttribute('aria-hidden', 'true');
       const thumb = document.createElement('span');
       thumb.className = 'overlap__thumb';
       thumb.setAttribute('aria-hidden', 'true');
       const label = document.createElement('span');
       label.className = 'bubble__label';
-      if (o.groupId) {
-        const members = doc.objects.filter((x) => x.groupId === o.groupId && isSelectable(x));
-        thumb.classList.add('layer-row__thumb--group');
-        members.slice(-3).forEach((m) => {
-          const e = document.createElement('span');
-          e.textContent = m.emoji;
-          thumb.appendChild(e);
-        });
-        label.textContent = `group · ${members.length}`;
+      const members = o.groupId && o.groupId !== groupEdit.id ? doc.objects.filter((x) => x.groupId === o.groupId) : null;
+      if (members) {
+        thumb.classList.add('overlap__thumb--group');
+        fillGroupThumb(thumb, o.groupId, members);
+        label.textContent = `group · ${members.filter(isSelectable).length}`;
       } else {
         thumb.textContent = o.emoji;
         label.textContent = emojiName(o.emoji);
       }
-      if (overlapUnits[i].every((id) => selection.ids.has(id))) button.setAttribute('aria-current', 'true');
-      button.append(thumb, label);
+      button.append(check, thumb, label);
       // front and back, so identical emoji can be told apart
       if (i === 0 || i === units.length - 1) {
         const where = document.createElement('span');
@@ -1800,6 +2207,7 @@
       }
       list.appendChild(button);
     });
+    syncOverlapMenu();
     const menu = dom.overlapMenu;
     clearTimeout(menu._hideTimer);
     menu.hidden = false;
@@ -1816,20 +2224,59 @@
     showAnimated(menu);
   }
 
+  // the rows' state: chosen or not, and the corner's words
+  function syncOverlapMenu() {
+    if (!overlapUnits) return;
+    dom.overlapMenu.dataset.multi = String(overlapMulti);
+    dom.overlapTitle.textContent = overlapMulti ? 'which ones?' : 'which one?';
+    dom.overlapSeveral.textContent = overlapMulti ? 'done' : 'select several';
+    dom.overlapSeveral.setAttribute('aria-pressed', String(overlapMulti));
+    dom.overlapList.querySelectorAll('[data-unit]').forEach((button) => {
+      const ids = overlapUnits[Number(button.dataset.unit)] || [];
+      const chosen = ids.length > 0 && ids.every((id) => selection.ids.has(id));
+      button.setAttribute('role', overlapMulti ? 'menuitemcheckbox' : 'menuitem');
+      if (overlapMulti) button.setAttribute('aria-checked', String(chosen));
+      else button.removeAttribute('aria-checked');
+      if (chosen) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    });
+  }
+
   function closeOverlapMenu() {
     if (!overlapUnits) return false;
     overlapUnits = null;
+    overlapMulti = false;
     hideAnimated(dom.overlapMenu);
     return true;
   }
 
   function onOverlapMenuClick(event) {
+    if (!overlapUnits) return;
+    if (event.target.closest('[data-overlap="several"]')) {
+      if (overlapMulti) closeOverlapMenu();
+      else {
+        overlapMulti = true;
+        syncOverlapMenu();
+      }
+      return;
+    }
     const button = event.target.closest('[data-unit]');
-    if (!button || !overlapUnits) return;
+    if (!button) return;
     const ids = (overlapUnits[Number(button.dataset.unit)] || []).filter((id) => {
       const o = doc.objects[findObjectIndex(id)];
-      return o && isSelectable(o);
+      return o && isEligible(o);
     });
+    if (overlapMulti) {
+      // add or take out this one; the rest of the selection stays
+      if (!ids.length) return;
+      const next = new Set(selection.ids);
+      const all = ids.every((id) => next.has(id));
+      ids.forEach((id) => (all ? next.delete(id) : next.add(id)));
+      lastTap = null;
+      setSelection([...next]);
+      syncOverlapMenu();
+      return;
+    }
     closeOverlapMenu();
     if (ids.length) setSelection(ids);
   }
@@ -1852,12 +2299,131 @@
       finishPlacing({ select: false });
     }
     if (units.length > 1) openOverlapMenu(units, p.x, p.y);
+    else if (units.length === 1 && lasso.active) toggleUnit(units[0]);
     else if (units.length === 1) {
       const ids = unitIds(units[0]);
       if (!(ids.length === selection.ids.size && ids.every((id) => selection.ids.has(id)))) setSelection(ids);
       openObjectMenu();
     } else closeObjectMenu();
   }
+
+  /* the lasso (0.1.0)
+     ------------------------------------------------------------------------
+     for clusters too dense to tap one by one. "lasso" in the bubble (or
+     holding a finger on empty space, then drawing) turns it on: one finger
+     or the mouse draws a free loop, which closes by itself on release, and
+     everything whose centre falls inside joins the selection (a thin
+     dashed blue line with the faintest blue inside; small dots mark every
+     centre that can be chosen, blue once chosen). each loop adds; a tap
+     on a chosen emoji takes it out again (a tap on another adds it). centres, not boxes, so
+     heavily overlapping emoji are told apart. a group counts as one, at
+     its centre, unless it is the group being edited, whose members count
+     one by one; hidden and locked emoji are never chosen. two fingers (or
+     the wheel, or the middle button) still pan and zoom, and never move
+     the selection; a loop interrupted by a second finger is dropped. ×
+     (or escape) ends lassoing and leaves the selection as chosen, ready to
+     move, resize or turn as usual. nothing here is a history step. */
+
+  function startLasso() {
+    if (mode !== 'idle' || preview.kind || timeline.open) return false;
+    closeObjectMenu();
+    closeOverlapMenu();
+    lasso.active = true;
+    lasso.stroke = null;
+    document.body.dataset.lasso = 'true';
+    requestRender();
+    return true;
+  }
+
+  // every unit the lasso can choose, with its centre (artwork coordinates)
+  function lassoUnits() {
+    const units = new Map();
+    doc.objects.forEach((o) => {
+      if (!isEligible(o)) return;
+      const key = unitKey(o);
+      if (!units.has(key)) units.set(key, []);
+      units.get(key).push(o);
+    });
+    return [...units.values()].map((members) => {
+      if (members.length === 1) return { ids: [members[0].id], x: members[0].x, y: members[0].y };
+      const b = boundsOf(members);
+      return { ids: members.map((o) => o.id), x: b.cx, y: b.cy };
+    });
+  }
+
+  function pointInPolygon(x, y, points) {
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+      const a = points[i];
+      const b = points[j];
+      if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+
+  function extendLasso(p) {
+    const points = lasso.stroke.points;
+    const last = worldToScreen(points[points.length - 1].x, points[points.length - 1].y);
+    if (Math.hypot(p.x - last.x, p.y - last.y) < 3) return;
+    points.push(screenToWorld(p.x, p.y));
+    requestRender();
+  }
+
+  // the loop closes: what it surrounds joins the selection
+  function closeLasso() {
+    const stroke = lasso.stroke;
+    lasso.stroke = null;
+    if (!stroke || stroke.points.length < 3) {
+      requestRender();
+      return;
+    }
+    const next = new Set(selection.ids);
+    lassoUnits().forEach((u) => {
+      if (pointInPolygon(u.x, u.y, stroke.points)) u.ids.forEach((id) => next.add(id));
+    });
+    setSelection([...next]);
+  }
+
+  // the loop and the centres, drawn on the stage only
+  function drawLasso(ctx) {
+    if (!lasso.active || timeline.open) return;
+    const stroke = lasso.stroke;
+    const points = stroke ? stroke.points.map((w) => worldToScreen(w.x, w.y)) : null;
+    if (points && points.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      points.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(139, 205, 242, 0.1)';
+      ctx.fill();
+      ctx.setLineDash([5, 4]);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(6, 10, 20, 0.35)';
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(139, 205, 242, 0.95)';
+      ctx.stroke();
+      ctx.restore();
+    }
+    const inside = (u) => points && points.length > 2 && pointInPolygon(u.x, u.y, stroke.points);
+    ctx.save();
+    lassoUnits().forEach((u) => {
+      const q = worldToScreen(u.x, u.y);
+      if (q.x < -6 || q.y < -6 || q.x > viewportWidth + 6 || q.y > viewportHeight + 6) return;
+      const chosen = selection.ids.has(u.ids[0]);
+      const coming = !chosen && inside(u);
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, chosen || coming ? 3.5 : 2.75, 0, Math.PI * 2);
+      ctx.fillStyle = chosen ? '#8BCDF2' : coming ? 'rgba(139, 205, 242, 0.55)' : '#FFFFFF';
+      ctx.lineWidth = chosen ? 1.5 : 1;
+      ctx.strokeStyle = chosen ? '#FFFFFF' : 'rgba(6, 10, 20, 0.6)';
+      ctx.fill();
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
 
   /* drag to delete (0.0.6)
      ------------------------------------------------------------------------
@@ -1954,6 +2520,7 @@
     [dom.cornerBar, dom.toolsBar].forEach((el) => { top = Math.max(top, el.getBoundingClientRect().bottom + margin); });
     let bottom = Math.min(visibleBottom(), dom.timelineBar.getBoundingClientRect().top) - margin;
     if (!dom.placerBar.hidden) bottom = Math.min(bottom, dom.placerBar.getBoundingClientRect().top - margin);
+    if (!dom.statusBar.hidden) bottom = Math.min(bottom, dom.statusBar.getBoundingClientRect().top - margin);
     return { left: safe.left + margin, right: viewportWidth - safe.right - margin, top, bottom: Math.max(top + 120, bottom) };
   }
 
@@ -2019,7 +2586,7 @@
   function positionBubbleTrigger() {
     const button = dom.bubbleTrigger;
     const show = selection.editing && selection.ids.size > 0 && !timeline.open &&
-      selectionEditable() && !preview.kind && !transform;
+      selectionEditable() && !preview.kind && !transform && !lasso.active;
     if (!show) {
       if (!button.hidden) button.hidden = true;
       return;
@@ -2084,6 +2651,11 @@
     else if (action === 'duplicate') duplicateSelection();
     else if (action === 'group') groupSelection();
     else if (action === 'ungroup') ungroupSelection();
+    else if (action === 'lasso') startLasso();
+    else if (action === 'edit-group') {
+      const o = selectedObjects().find((x) => x.groupId);
+      if (o) enterGroupEdit(o.groupId);
+    }
     else if (action === 'reflect-x' || action === 'reflect-y') startReflection(action === 'reflect-x' ? 'x' : 'y');
     else if (action.startsWith('repeat-')) startRepeat(action.slice(7));
   }
@@ -2105,7 +2677,12 @@
      'transform-objects' step each.
      ======================================================================== */
 
-  const MAX_MADE = 150;      // the most emoji one drawing or repeat makes
+  // the most emoji one drawing or array makes (an array of a group counts
+  // every emoji of every copy). 0.1.0: 500, from benchmarks (keeping and
+  // then moving a large result is what slows down on phones); provisional
+  // until tested on iphones. there is no limit on a whole composition
+  const MAX_MADE = 500;
+  const DRAW_SLIDER_TOP = 150; // a drawing's slider starts no longer than this
   const HANDLE_HIT = 26;     // screen px around a preview handle
 
   const preview = {
@@ -2117,6 +2694,7 @@
   };
 
   function openPreview(kind, state) {
+    endLasso();
     closeObjectMenu();
     closeOverlapMenu();
     closePanel();
@@ -2212,7 +2790,8 @@
     // undo step, so the arrangement moves, resizes and turns as one (ungroup
     // gives the emojis back). groups are one level deep, so a repeated group
     // joins the arrangement's group too
-    if (kind === 'repeat') {
+    // (inside a group being edited the copies simply stay in that group)
+    if (kind === 'repeat' && !(groupEdit.id && state.sources.every((o) => o.groupId === groupEdit.id))) {
       const groupId = createId('group');
       objects.forEach((o) => { o.groupId = groupId; });
       op.groups = state.ids.map((id) => doc.objects[findObjectIndex(id)]).filter(Boolean)
@@ -2251,26 +2830,107 @@
     const root = document.createElement('div');
     root.className = 'adjust-range';
     const id = 'adjust-' + c.id;
-    root.innerHTML = `<label class="adjust-range__label" for="${id}"><span>${c.label}</span><span class="adjust-range__value"></span></label>` +
-      `<button class="adjust-step" type="button" aria-label="less">−</button>` +
-      `<input id="${id}" type="range" min="${c.min}" max="${c.max}" step="${c.step || 1}">` +
-      `<button class="adjust-step" type="button" aria-label="more">+</button>`;
-    const input = root.querySelector('input');
+    // a quantity (c.count) shows its number as a small field: tap it and
+    // type. other sliders show a plain value (or none)
+    const shown = c.count
+      ? `<input class="adjust-range__value adjust-range__number" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" spellcheck="false" maxlength="4" aria-label="${c.label} (type a number)">`
+      : '<span class="adjust-range__value"></span>';
+    root.innerHTML = `<div class="adjust-range__label"><label for="${id}">${c.label}</label>${shown}</div>` +
+      `<button class="adjust-step" type="button" aria-label="less"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="6" y1="12" x2="18" y2="12"/></svg></button>` +
+      `<input id="${id}" type="range" min="0" max="1" step="${c.step || 1}">` +
+      `<button class="adjust-step" type="button" aria-label="more"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="6" y1="12" x2="18" y2="12"/><line x1="12" y1="6" x2="12" y2="18"/></svg></button>`;
+    const input = root.querySelector('input[type="range"]');
     const value = root.querySelector('.adjust-range__value');
     const [less, more] = root.querySelectorAll('.adjust-step');
-    const max = () => (typeof c.max === 'function' ? c.max() : c.max);
-    const set = (v) => {
-      const clamped = Math.min(max(), Math.max(c.min, v));
-      c.set(clamped);
+    const read = (bound) => (typeof bound === 'function' ? bound() : bound);
+    // three numbers, kept apart (0.1.0): where a value starts (the tool
+    // chooses), the slider's convenient range (c.min to c.max), and what
+    // is truly allowed (c.limit, e.g. 500 emoji at most). an adaptive
+    // slider has no fixed ends: its range follows the value, the zoom and
+    // the visible workspace, and is worked out again whenever it is not
+    // being held. while a finger or the pointer holds it the range stays
+    // put, so the thumb never runs away; on release it grows again if the
+    // value came near an end. −, + and typing are never stopped by the
+    // slider's ends, only by c.limit; reaching that says so
+    let held = null;
+    const bounds = () => held || { min: read(c.min), max: read(c.max) };
+    const limit = () => {
+      const l = read(c.limit);
+      return l ? { min: read(l.min), max: read(l.max) } : { min: -Infinity, max: Infinity };
+    };
+    const set = (v, fromSlider) => {
+      const b = fromSlider || !c.adaptive ? bounds() : limit();
+      const next = Math.min(b.max, Math.max(b.min, v));
+      if (!fromSlider && v > b.max && c.atLimit) showCaption(c.atLimit(b.max), more);
+      c.set(next);
       refreshPreview();
     };
-    input.addEventListener('input', () => set(Number(input.value)));
+    input.addEventListener('input', () => set(Number(input.value), true));
     less.addEventListener('click', () => set(c.get() - (c.step || 1)));
     more.addEventListener('click', () => set(c.get() + (c.step || 1)));
+    if (c.adaptive) {
+      input.addEventListener('pointerdown', () => { held = bounds(); });
+      const release = () => {
+        if (!held) return;
+        held = null;
+        sync();
+      };
+      ['pointerup', 'pointercancel', 'change', 'blur'].forEach((type) => input.addEventListener(type, release));
+    }
+    if (c.count) {
+      // typing: digits only, and the field may be empty for a moment. the
+      // preview only changes once the number is done (return, done, or
+      // leaving the field), so half-typed numbers never build anything;
+      // escape puts the old number back
+      value.addEventListener('focus', () => {
+        value.select();
+        // once the keyboard is up, keep the field in sight in the sheet
+        setTimeout(() => { if (document.activeElement === value) value.scrollIntoView({ block: 'nearest' }); }, 350);
+      });
+      value.addEventListener('input', () => {
+        const digits = value.value.replace(/[^0-9]/g, '');
+        if (digits !== value.value) value.value = digits;
+      });
+      const commit = () => {
+        const typed = parseInt(value.value, 10);
+        if (Number.isFinite(typed)) {
+          const l = limit();
+          if (typed < l.min && c.atLeast) showCaption(c.atLeast(l.min), value);
+          set(Math.max(l.min, typed));
+        }
+        value.value = String(c.get());
+      };
+      value.addEventListener('change', commit);
+      value.addEventListener('blur', commit);
+      value.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          value.blur();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          value.value = String(c.get());
+          value.blur();
+        }
+      });
+    }
     const sync = () => {
-      input.max = String(max());
       const v = c.get();
+      const b = bounds();
+      // the slider always reaches the value (a typed or + number past the
+      // convenient range widens it)
+      input.min = String(Math.floor(Math.min(b.min, v)));
+      input.max = String(Math.ceil(Math.max(b.max, v)));
       if (Number(input.value) !== v) input.value = String(v);
+      const top = limit().max;
+      const full = v >= top;
+      more.classList.toggle('is-limit', full);
+      more.setAttribute('aria-label', full ? 'more (the most it can make)' : 'more');
+      less.classList.toggle('is-limit', v <= limit().min && limit().min > -Infinity);
+      if (c.count) {
+        if (document.activeElement !== value && value.value !== String(v)) value.value = String(v);
+        return;
+      }
       const text = c.format ? c.format(v) : String(v);
       if (value.innerHTML !== text) value.innerHTML = text;
     };
@@ -2314,10 +2974,7 @@
     return sources.map((o) => {
       const copy = { ...o, id: createId('obj'), order: 0, ...fn(o) };
       ['flipX', 'flipY'].forEach((key) => { if (!copy[key]) delete copy[key]; });
-      if (o.groupId) {
-        if (!groupIds.has(o.groupId)) groupIds.set(o.groupId, createId('group'));
-        copy.groupId = groupIds.get(o.groupId);
-      }
+      if (o.groupId) copy.groupId = copyGroupId(o, groupIds);
       return copy;
     });
   }
@@ -2950,7 +3607,7 @@
     const length = pathLength(points, closed);
     const spacing = size * 1.05;
     const fits = Math.max(2, Math.round(length / spacing) + (closed ? 0 : 1));
-    const most = Math.max(4, Math.min(MAX_MADE, Math.ceil(length / (size * 0.3)) + 1));
+    const most = Math.max(4, Math.min(DRAW_SLIDER_TOP, Math.ceil(length / (size * 0.3)) + 1));
     openPreview('draw', {
       emoji,
       points,
@@ -3017,8 +3674,25 @@
     return { x: st.box.cx + Math.cos(a) * st.radius, y: st.box.cy + Math.sin(a) * st.radius };
   }
 
-  // how many places (the original's included) fit in MAX_MADE emoji
+  // how many places (the original's included) fit in MAX_MADE emoji: an
+  // array of a group counts every emoji in every copy
   const repeatRoom = (st) => Math.max(2, Math.floor(MAX_MADE / st.sources.length) + 1);
+
+  // a quantity in the adjust sheet (0.1.0): one value shared by the slider,
+  // − and + and the number itself (tap it to type). base is the slider's
+  // convenient top to begin with; past it the slider widens to reach the
+  // value. most() is the real limit, from MAX_MADE: +, typing and the
+  // canvas handle all stop there, and saying so
+  function quantity(id, label, min, base, most, get, set) {
+    return {
+      type: 'range', id, label, count: true, adaptive: true,
+      min, max: () => Math.min(most(), Math.max(base, get())),
+      limit: { min, max: most },
+      get, set: (v) => set(Math.round(v)),
+      atLimit: () => `${MAX_MADE} emoji at most`,
+      atLeast: (m) => `at least ${m}`,
+    };
+  }
 
   function limitRepeat(st) {
     const room = repeatRoom(st);
@@ -3068,7 +3742,7 @@
     return repeatCenter(st);
   }
 
-  const REPEAT_TITLES = { line: 'repeat in a line', grid: 'repeat in a grid', around: 'repeat around a point' };
+  const REPEAT_TITLES = { line: 'array in a line', grid: 'array in a grid', around: 'array around a point' };
   const REPEAT_HINTS = {
     line: 'drag the blue dot to stretch and turn the line',
     grid: 'drag the blue dot to spread the grid',
@@ -3090,12 +3764,37 @@
     if (!sources.length) return;
     const box = boundsOf(sources);
     const span = axis === 'x' ? box.w : box.h;
-    const line = axis === 'x' ? box.minX + box.w + Math.max(span * 0.08, 6) : box.minY + box.h + Math.max(span * 0.08, 6);
-    openPreview('reflect', { axis, sources, box, span: Math.max(span, 1), line });
+    // 0.1.0: the line starts on the selection's outer edge (its right edge,
+    // or its bottom edge; turned emoji, groups and several selected are
+    // measured as they look), so the mirrored copy starts right beside it
+    const line = axis === 'x' ? box.maxX : box.maxY;
+    openPreview('reflect', { axis, sources, box, span: Math.max(span, 1), line, snap: null });
   }
 
-  const REFLECT_MIN = -60;   // the slider's ends, in twentieths of the width
+  // the slider's usual ends, in twentieths of the width. since 0.1.0 they
+  // are only where it starts: the line itself goes anywhere, and the
+  // slider's range grows to take in the visible workspace and wherever the
+  // line has gone (see adaptiveBounds)
+  const REFLECT_MIN = -60;
   const REFLECT_MAX = 80;
+
+  // the workspace on screen, in artwork coordinates
+  function visibleWorld() {
+    const a = screenToWorld(0, 0);
+    const b = screenToWorld(viewportWidth, viewportHeight);
+    return { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y, w: b.x - a.x, h: b.y - a.y };
+  }
+
+  // an adaptive slider's range: its usual ends, widened to reach what is
+  // on screen (zoomed out, it reaches further; zoomed in, it is finer) and
+  // to keep some room on either side of the current value, so it never
+  // sits pinned at an end
+  function adaptiveBounds(base, value, reach, margin) {
+    return {
+      min: Math.min(base.min, reach.min, value - margin),
+      max: Math.max(base.max, reach.max, value + margin),
+    };
+  }
 
   function reflectionStart(st) {
     return st.axis === 'x' ? st.box.minX : st.box.minY;
@@ -3110,10 +3809,33 @@
     });
   }
 
+  // snap on: the mirror line catches at a quarter, the middle and three
+  // quarters of the artwork canvas (across for a side-by-side mirror, down
+  // for above-and-below), measured in canvas coordinates, with the same
+  // on-screen catch and release distances as moving. the world's origin is
+  // the canvas centre, so the places are −¼, 0 and +¼ of its size
+  const MIRROR_STOPS = [-0.25, 0, 0.25];
+  function mirrorSnap(st, raw) {
+    const size = st.axis === 'x' ? doc.canvas.width : doc.canvas.height;
+    if (st.snap !== null && st.snap !== undefined && Math.abs(raw - st.snap) * view.scale <= SNAP_RELEASE) return st.snap;
+    let best = null;
+    MIRROR_STOPS.forEach((f) => {
+      const at = f * size;
+      const d = Math.abs(raw - at) * view.scale;
+      if (d <= SNAP_CATCH && (best === null || d < Math.abs(raw - best) * view.scale)) best = at;
+    });
+    return best;
+  }
+
   function drawReflectionLine(ctx, st) {
     const s = worldToScreen(st.line, st.line);
+    // caught while being dragged: solid, with a glow and where it is
+    const caught = st.snap !== null && st.snap !== undefined && Boolean(preview.handle);
     ctx.save();
-    ctx.setLineDash([7, 7]);
+    if (caught) {
+      ctx.shadowColor = 'rgba(139, 205, 242, 0.8)';
+      ctx.shadowBlur = 10;
+    } else ctx.setLineDash([7, 7]);
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -3135,6 +3857,30 @@
     const c = worldToScreen(st.box.cx, st.box.cy);
     if (st.axis === 'x') drawGrip(ctx, s.x, c.y, true);
     else drawGrip(ctx, c.x, s.y, false);
+    if (caught) {
+      const size = st.axis === 'x' ? doc.canvas.width : doc.canvas.height;
+      const share = Math.round((st.snap / size + 0.5) * 100) + '%';
+      if (st.axis === 'x') drawSnapTag(ctx, share, s.x, c.y - 36);
+      else drawSnapTag(ctx, share, c.x + 44, s.y);
+    }
+  }
+
+  // a small blue pill with a word in it, like the angle badge
+  function drawSnapTag(ctx, text, x, y) {
+    ctx.save();
+    ctx.font = `700 12px ${getComputedStyle(document.body).fontFamily}`;
+    const w = ctx.measureText(text).width + 16;
+    const h = 22;
+    ctx.fillStyle = '#8BCDF2';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
+    else ctx.rect(x - w / 2, y - h / 2, w, h);
+    ctx.fill();
+    ctx.fillStyle = '#0B1A33';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
   }
 
   function drawGrip(ctx, x, y, vertical) {
@@ -3265,7 +4011,7 @@
       hint: () => '',
       art: (st) => artScene([[st.emoji, 10, 26, 12], [st.emoji, 22, 17, 12], [st.emoji, 34, 14, 12], [st.emoji, 46, 20, 12]]),
       controls: (st) => [
-        { type: 'range', id: 'count', label: 'how many?', min: 2, max: () => st.most, get: () => st.count, set: (v) => { st.count = v; } },
+        quantity('count', 'how many?', 2, st.most, () => MAX_MADE, () => st.count, (v) => { st.count = v; }),
         {
           type: 'choice',
           id: 'follow',
@@ -3322,30 +4068,46 @@
         drawHandle(ctx, h.x, h.y, Boolean(preview.handle));
       },
       controls(st) {
-        const spacing = (key, label) => ({
-          type: 'range', id: key, label, min: 4, max: 40,
-          get: () => Math.round((st[key] / st.unit) * 10),
-          set: (v) => { st[key] = (v / 10) * st.unit * Math.sign(st[key] || 1); },
-          format: () => '',
-        });
+        // distances count tenths of the selection's size. 0.1.0: no fixed
+        // largest distance; the slider reaches across the visible workspace
+        // (further when zoomed out, finer when zoomed in) and past wherever
+        // the blue dot has taken it. the smallest stays, so copies never
+        // collapse onto one spot
+        const tenths = (world) => (world / st.unit) * 10;
+        const distance = (id, label, min, base, key, steps) => {
+          const value = () => Math.round(tenths(Math.abs(st[key])));
+          const range = () => {
+            const v = visibleWorld();
+            const reach = tenths(Math.max(v.w, v.h) / Math.max(1, steps()));
+            return adaptiveBounds({ min, max: base }, value(), { min, max: reach }, Math.max(10, value() * 0.25));
+          };
+          return {
+            type: 'range', id, label, adaptive: true, limit: { min, max: Infinity },
+            min, max: () => range().max,
+            get: value,
+            set: (v) => { st[key] = (v / 10) * st.unit * Math.sign(st[key] || 1); },
+            format: () => '',
+          };
+        };
         if (st.kind === 'line') {
           return [
-            { type: 'range', id: 'count', label: 'how many?', min: 2, max: () => Math.min(30, repeatRoom(st)), get: () => st.count, set: (v) => { st.count = v; } },
-            { type: 'range', id: 'gap', label: 'spacing', min: 2, max: 40, get: () => Math.round((st.gap / st.unit) * 10), set: (v) => { st.gap = (v / 10) * st.unit; }, format: () => '' },
+            quantity('count', 'how many?', 2, 30, () => repeatRoom(st), () => st.count, (v) => { st.count = v; }),
+            distance('gap', 'spacing', 2, 40, 'gap', () => st.count - 1),
             { type: 'range', id: 'angle', label: 'direction', min: -180, max: 180, step: 15, get: () => Math.round(st.angle / 15) * 15, set: (v) => { st.angle = v; }, format: arrowValue },
           ];
         }
         if (st.kind === 'grid') {
           return [
-            { type: 'range', id: 'cols', label: 'across', min: 1, max: () => Math.max(1, Math.min(10, Math.floor(repeatRoom(st) / st.rows))), get: () => st.cols, set: (v) => { st.cols = v; } },
-            { type: 'range', id: 'rows', label: 'down', min: 1, max: () => Math.max(1, Math.min(10, Math.floor(repeatRoom(st) / st.cols))), get: () => st.rows, set: (v) => { st.rows = v; } },
-            spacing('gapX', 'space across'),
-            spacing('gapY', 'space down'),
+            // across × down (every copy's emoji counted) stays in MAX_MADE
+            quantity('cols', 'across', 1, 10, () => Math.max(1, Math.floor(repeatRoom(st) / st.rows)), () => st.cols, (v) => { st.cols = v; }),
+            quantity('rows', 'down', 1, 10, () => Math.max(1, Math.floor(repeatRoom(st) / st.cols)), () => st.rows, (v) => { st.rows = v; }),
+            distance('gapX', 'space across', 4, 40, 'gapX', () => st.cols - 1),
+            distance('gapY', 'space down', 4, 40, 'gapY', () => st.rows - 1),
           ];
         }
         return [
-          { type: 'range', id: 'count', label: 'how many?', min: 3, max: () => Math.max(3, Math.min(24, repeatRoom(st))), get: () => st.count, set: (v) => { st.count = v; } },
-          { type: 'range', id: 'radius', label: 'distance', min: 3, max: 60, get: () => Math.round((st.radius / st.unit) * 10), set: (v) => { st.radius = (v / 10) * st.unit; }, format: () => '' },
+          quantity('count', 'how many?', 3, 24, () => Math.max(3, repeatRoom(st)), () => st.count, (v) => { st.count = v; }),
+          distance('radius', 'distance', 3, 60, 'radius', () => 1),
           { type: 'range', id: 'phi', label: 'middle', min: -180, max: 180, step: 15, get: () => Math.round(st.phi / 15) * 15, set: (v) => { st.phi = v; }, format: arrowValue },
           {
             type: 'choice', id: 'turn', label: 'which way they face',
@@ -3365,30 +4127,40 @@
       after(st, objects) {
         setSelection(objects.map((o) => o.id));
       },
-      title: (st) => (st.axis === 'x' ? 'a reflection, side by side' : 'a reflection, above and below'),
-      hint: () => 'drag the dotted line to move the reflection',
+      title: (st) => (st.axis === 'x' ? 'mirror, side by side' : 'mirror, above and below'),
+      hint: () => 'drag the dotted line to move the mirrored copy',
       art: (st) => bubbleArt(st.axis === 'x' ? 'reflect-x' : 'reflect-y'),
       handleAt(st, p) {
         const s = worldToScreen(st.line, st.line);
         return Math.abs(st.axis === 'x' ? p.x - s.x : p.y - s.y) <= HANDLE_HIT ? 'line' : null;
       },
-      // the line and the sheet's slider share one range: from three widths
-      // before the selection to three widths after it (the slider counts
+      // the line and the sheet's slider share one value (the slider counts
       // twentieths of the width, 0 at the near edge, 20 at the far edge),
       // so dragging the line always moves the slider with it and the
-      // slider's − and + never make the line jump
+      // slider's − and + never make the line jump. 0.1.0: the line has no
+      // ends at all (beyond the canvas, beyond the screen); the slider's
+      // range adapts to the view and to where the line is
       drag(st, handle, w) {
-        const lo = reflectionStart(st);
-        const at = st.axis === 'x' ? w.x : w.y;
-        st.line = Math.min(lo + (REFLECT_MAX / 20) * st.span, Math.max(lo + (REFLECT_MIN / 20) * st.span, at));
+        const raw = st.axis === 'x' ? w.x : w.y;
+        st.snap = magnetOn ? mirrorSnap(st, raw) : null;
+        st.line = st.snap === null ? raw : st.snap;
       },
       marks: drawReflectionLine,
       controls(st) {
         const lo = reflectionStart(st);
+        const units = (world) => ((world - lo) / st.span) * 20;
+        const range = () => {
+          const v = visibleWorld();
+          const [from, size] = st.axis === 'x' ? [v.minX, v.w] : [v.minY, v.h];
+          // the screen, and half a screen more on either side
+          const reach = { min: units(from - size / 2), max: units(from + size * 1.5) };
+          return adaptiveBounds({ min: REFLECT_MIN, max: REFLECT_MAX }, units(st.line), reach, 20);
+        };
         return [{
-          type: 'range', id: 'line', label: 'line', min: REFLECT_MIN, max: REFLECT_MAX,
-          get: () => Math.round(((st.line - lo) / st.span) * 20),
-          set: (v) => { st.line = lo + (v / 20) * st.span; },
+          type: 'range', id: 'line', label: 'line', adaptive: true,
+          min: () => range().min, max: () => range().max,
+          get: () => Math.round(units(st.line)),
+          set: (v) => { st.line = lo + (v / 20) * st.span; st.snap = null; },
           format: () => '',
         }];
       },
@@ -3596,16 +4368,72 @@
     const thumb = document.createElement('span');
     thumb.className = 'layer-row__thumb layer-row__thumb--group';
     thumb.setAttribute('aria-hidden', 'true');
-    entry.members.slice(0, 3).reverse().forEach((o) => {
-      const e = document.createElement('span');
-      e.textContent = o.emoji;
-      thumb.appendChild(e);
-    });
+    fillGroupThumb(thumb, entry.id, entry.members.slice().reverse()); // members are listed frontmost first
     const name = document.createElement('span');
     name.className = 'layer-row__name';
     name.textContent = `group · ${entry.members.length}`;
     row.append(layerCheck(), expand, thumb, name, ...layerControls(hidden, locked, 'group'));
     return row;
+  }
+
+  /* group thumbnails (0.1.0)
+     ------------------------------------------------------------------------
+     a group is shown as itself: its real arrangement, drawn small, with
+     every member where it is, at its own size, turned and mirrored as it
+     is, in its stacking order (hidden members left out), fitted whole and
+     in proportion inside the same square with a little room around it
+     (never stretched, never cropped), on a quiet background. a square of
+     🔷 and a spiral of 🔷 look like a square and a spiral. one renderer
+     for the layers panel and the overlap chooser; each picture is drawn
+     on this device and kept until the group changes (objects are never
+     changed in place, so a changed member is a different object). while
+     something is being moved the lists don't redraw, so neither do they.
+     interface only: never selection outlines, guides or dimming. */
+  const GROUP_THUMB_SIZE = 36;   // css px: the larger of the two places it shows
+  const GROUP_THUMB_PAD = 3;     // css px of room around the arrangement
+  const groupThumbCache = new Map();
+  const groupThumbCanvas = document.createElement('canvas');
+
+  // members bottom to top
+  function groupThumbUrl(groupId, members) {
+    const cached = groupThumbCache.get(groupId);
+    if (cached && cached.members.length === members.length && cached.members.every((m, i) => m === members[i])) return cached.url;
+    const shown = members.filter((o) => !o.hidden);
+    const drawn = shown.length ? shown : members; // all hidden: drawn faintly
+    if (!drawn.length) return '';
+    const ratio = Math.max(2, Math.ceil(pixelRatio));
+    const size = GROUP_THUMB_SIZE * ratio;
+    const room = (GROUP_THUMB_SIZE - GROUP_THUMB_PAD * 2) * ratio;
+    const b = boundsOf(drawn);
+    const k = room / Math.max(b.w, b.h, 1);
+    const c = groupThumbCanvas;
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, size, size);
+    if (!shown.length) ctx.globalAlpha = 0.35;
+    drawn.forEach((o) => {
+      const x = size / 2 + (o.x - b.cx) * k;
+      const y = size / 2 + (o.y - b.cy) * k;
+      drawEmoji(ctx, o, x, y, Math.max(1.2, o.size * k));
+    });
+    let url = '';
+    try { url = c.toDataURL('image/png'); } catch (e) { url = ''; }
+    groupThumbCache.set(groupId, { members: members.slice(), url });
+    while (groupThumbCache.size > 120) groupThumbCache.delete(groupThumbCache.keys().next().value);
+    return url;
+  }
+
+  function fillGroupThumb(el, groupId, members) {
+    const url = groupThumbUrl(groupId, members);
+    el.textContent = '';
+    if (!url) return;
+    const img = document.createElement('img');
+    img.className = 'group-thumb';
+    img.alt = '';
+    img.draggable = false;
+    img.src = url;
+    el.appendChild(img);
   }
 
   // the check circle shown while selecting several layers (the row's
@@ -4162,6 +4990,9 @@
   function setMode(next) {
     closeOverlapMenu();
     if (next !== 'idle') {
+      // adding and drawing work on the whole artwork
+      endLasso();
+      leaveGroupEdit();
       clearSelection();
       closeObjectMenu();
     }
@@ -5864,13 +6695,23 @@
     cancelLongPress();
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
-      if (!gesture || !['press-object', 'on-selection'].includes(gesture.kind) || pointers.size !== 1) return;
+      if (!gesture || !['press-object', 'on-selection', 'press-empty'].includes(gesture.kind) || pointers.size !== 1) return;
       const units = unitsOf(gesture.hits);
       const tick = () => {
         // a light tick where supported (only after the page has had a real tap)
         const activation = navigator.userActivation;
         if (navigator.vibrate && (!activation || activation.hasBeenActive)) navigator.vibrate(8);
       };
+      // holding still on empty space: the lasso, drawing from here
+      if (gesture.kind === 'press-empty') {
+        if (mode === 'idle' && startLasso()) {
+          gesture.kind = 'lasso';
+          gesture.hits = [];
+          lasso.stroke = { points: [screenToWorld(gesture.startX, gesture.startY)] };
+          tick();
+        }
+        return;
+      }
       if (units.length > 1) {
         if (mode !== 'idle') finishPlacing(); // adding ends: choosing is editing
         gesture.kind = 'chooser';
@@ -5902,6 +6743,14 @@
 
   function onStagePointerDown(event) {
     if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
+    // typing a number in the adjust sheet: a touch on the canvas just
+    // finishes the number (and lets the keyboard go); it starts nothing
+    const typing = document.activeElement;
+    if (typing && typing.classList && typing.classList.contains('adjust-range__number')) {
+      typing.blur();
+      event.preventDefault();
+      return;
+    }
     try { dom.stage.setPointerCapture(event.pointerId); } catch (e) { /* synthetic pointer */ }
 
     cancelViewAnimation();
@@ -5940,13 +6789,28 @@
       }
       // a preview being adjusted: its handles move, anything else only
       // navigates (taps never select or place meanwhile)
+      // 0.1.0: one finger pans too (two fingers pan and zoom), so a line
+      // or a dot that has gone off screen can be followed and brought
+      // back; navigating never changes the preview's settings
       if (preview.kind) {
         const previewHandle = previewHandleAt(p);
         if (previewHandle) {
           gesture.kind = 'preview-handle';
           preview.handle = previewHandle;
+          gesture.previewBefore = { ...preview.state };
           requestRender();
-        } else gesture.kind = 'navigate';
+        } else {
+          gesture.kind = 'navigate';
+          gesture.panOne = true;
+        }
+        return;
+      }
+      // lassoing: one finger (or the mouse) draws a loop, over emoji too;
+      // nothing moves. a tap (no loop) adds or removes what it lands on
+      if (lasso.active) {
+        gesture.kind = 'lasso';
+        gesture.hits = hitTestAll(p.x, p.y);
+        lasso.stroke = { points: [screenToWorld(p.x, p.y)] };
         return;
       }
       // drawing: every stroke draws, over emoji too. what was under the
@@ -5974,22 +6838,36 @@
       else if (gesture.hits.length) gesture.kind = 'press-object';
       else if (onSelection) gesture.kind = 'on-selection';
       else gesture.kind = 'press-empty';
-      if (gesture.hits.length) startLongPress();
+      // (holding still on empty space starts the lasso: see startLongPress)
+      if (gesture.hits.length || (gesture.kind === 'press-empty' && mode === 'idle' && !tour.step)) startLongPress();
       return;
     }
 
     if (!gesture) return;
     cancelLongPress();
     gesture.closesTimeline = false; // two fingers zoom; never a closing tap
-    // a second finger: the stroke (or handle drag) gives way to zooming
+    // a second finger: the stroke (or handle drag, or the lasso's loop)
+    // gives way to zooming
     if (gesture.kind === 'draw-stroke') discardStroke();
-    if (gesture.kind === 'preview-handle') preview.handle = null;
+    if (gesture.kind === 'lasso') {
+      lasso.stroke = null;
+      requestRender();
+    }
+    // a second finger means navigating, not adjusting: the handle goes
+    // back to where this gesture found it
+    if (gesture.kind === 'preview-handle') {
+      preview.handle = null;
+      if (gesture.previewBefore && preview.state) {
+        Object.assign(preview.state, gesture.previewBefore);
+        refreshPreview();
+      }
+    }
 
     // a resting first finger on empty space + taps with another finger
     // builds a multiple selection
     const primary = pointers.get(gesture.primaryId);
     if ((gesture.kind === 'press-empty' || gesture.kind === 'multi') && !gesture.mouse &&
-        mode === 'idle' && primary && !movedBeyondSlop(primary)) {
+        mode === 'idle' && !lasso.active && primary && !movedBeyondSlop(primary)) {
       gesture.kind = 'multi';
       gesture.candidates = gesture.candidates || new Map();
       gesture.candidates.set(event.pointerId, { x: p.x, y: p.y, downAt: performance.now() });
@@ -5999,7 +6877,7 @@
     // two fingers on an active selection transform it
     const onSelected = gesture.kind === 'press-object' && gesture.hits.some((o) => selection.ids.has(o.id));
     hideTrash(); // a second finger: no longer a plain move
-    if (pointers.size === 2 && selection.editing &&
+    if (pointers.size === 2 && selection.editing && !lasso.active &&
         (onSelected || ['on-selection', 'long-pressed', 'drag'].includes(gesture.kind) ||
          (gesture.kind !== 'navigate' && pointInFrame(pointerPair().midX, pointerPair().midY, 40)))) {
       if (!transform) beginTransform();
@@ -6067,6 +6945,12 @@
       case 'preview-handle':
         if (isPrimary) dragPreviewHandle(p);
         break;
+      case 'lasso':
+        if (isPrimary && lasso.stroke) {
+          if (moved) gesture.travelled = true;
+          extendLasso(p);
+        }
+        break;
       case 'press-empty':
         // dragging empty space pans the view (one finger too) outside the
         // creative tools; while adding it does nothing (and never places)
@@ -6080,7 +6964,7 @@
         break;
       case 'navigate':
         if (pointers.size >= 2) navigateWithPair();
-        else if (gesture.mouse && isPrimary && moved) panBy(p.x - lastX, p.y - lastY);
+        else if ((gesture.mouse || gesture.panOne) && isPrimary && moved) panBy(p.x - lastX, p.y - lastY);
         break;
       case 'pan':
         panBy(p.x - lastX, p.y - lastY);
@@ -6108,7 +6992,7 @@
       }
       case 'rotate': {
         const a = Math.atan2(p.y - gesture.center.y, p.x - gesture.center.x);
-        applyTransform(0, 0, 1, a - gesture.startAngle);
+        applyTransform(0, 0, 1, a - gesture.startAngle, { turn: true });
         break;
       }
       case 'pinch-transform':
@@ -6119,7 +7003,8 @@
             (pair.midX - start.midX) / view.scale,
             (pair.midY - start.midY) / view.scale,
             start.distance > 0 ? pair.distance / start.distance : 1,
-            pair.angle - start.angle
+            pair.angle - start.angle,
+            { move: true, turn: true }
           );
         }
         break;
@@ -6144,7 +7029,8 @@
       (pointer.x - pointer.startX) / view.scale,
       (pointer.y - pointer.startY) / view.scale,
       1,
-      0
+      0,
+      { move: true }
     );
   }
 
@@ -6225,6 +7111,19 @@
       case 'preview-handle':
         preview.handle = null;
         requestRender();
+        break;
+      case 'lasso':
+        // a tap: what it lands on joins or leaves the selection. a loop
+        // that ends properly selects; an interrupted one leaves nothing
+        if (tap && !gesture.travelled) {
+          lasso.stroke = null;
+          if (gesture.hits.length) toggleUnit(gesture.hits[0]);
+          else requestRender();
+        } else if (event.type === 'pointerup' && event.pointerId === gesture.primaryId && gesture.travelled) closeLasso();
+        else {
+          lasso.stroke = null;
+          requestRender();
+        }
         break;
       case 'press-object':
         if (tap) handleObjectTap(gesture.hits, gesture.shift);
@@ -6464,10 +7363,9 @@
       finishPlacing(); // like ×
       return;
     }
-    if (selection.ids.size) {
-      clearSelection();
-      return;
-    }
+    // lassoing, the selection, then the group being edited: one level at a
+    // time, like the status pill's ×
+    if (stepOut()) return;
     if (dom.tools.dataset.expanded === 'true') setToolsExpanded(false);
   }
 
@@ -6827,6 +7725,8 @@
     lastTap = null;
     layers.expanded.clear();
     layers.shownObjects = null;
+    endLasso();
+    groupEdit.id = null;
     selection.ids = new Set();
     selection.editing = false;
     selection.frame = null;
@@ -6883,7 +7783,7 @@
      ======================================================================== */
 
   // the release version: matches CHANGELOG.md and CACHE_VERSION in sw.js
-  const APP_VERSION = '0.0.10';
+  const APP_VERSION = '0.1.0';
   const BACKUP_FORMAT = 'moji-project';
   const BACKUP_VERSION = 1;
   const BACKUP_MAX_BYTES = 50 * 1024 * 1024;
@@ -7459,6 +8359,7 @@
     // there) and continues when it closes; an unfinished drawing, repeat or
     // reflection is cancelled, never kept
     cancelPreview();
+    endLasso();
     timeline.saved = {
       placing: placing.emoji && mode !== 'idle' ? { ...placing } : null,
       ids: [...selection.ids],
@@ -7592,7 +8493,7 @@
   }
 
   const MOVE_WORDS = { move: 'moved', resize: 'resized', rotate: 'rotated', 'line up': 'lined up', 'space evenly': 'spaced out' };
-  const ADD_WORDS = { duplicate: 'duplicated', paste: 'pasted', draw: 'drew', repeat: 'repeated', reflect: 'reflected' };
+  const ADD_WORDS = { duplicate: 'duplicated', paste: 'pasted', draw: 'drew', repeat: 'arrayed', reflect: 'mirrored' };
   const STACK_WORDS = { front: 'brought to front', forward: 'brought forward', backward: 'sent backward', back: 'sent to back' };
   const FLAG_WORDS = { hide: 'hid', show: 'showed', lock: 'locked', unlock: 'unlocked' };
   const ARRANGE_WORDS = { 'into group': 'moved into a group', 'out of group': 'moved out of a group', 'between groups': 'moved between groups' };
@@ -7608,8 +8509,8 @@
         let who = op.objects.length === 1 ? op.objects[0].emoji : `${op.objects.length} emojis`;
         // a drawing, repeat or reflection names its emoji: "drew 12 🌸"
         if (ADD_WORDS[op.label] && op.label !== 'paste' && op.objects.length > 1 && kinds.length <= 3) who = `${op.objects.length} ${kinds.join('')}`;
-        if (op.label === 'repeat') return `repeated ${kinds.length <= 3 ? kinds.join('') : 'emojis'} · ${plural(op.objects.length, 'copy').replace('copys', 'copies')}`;
-        if (op.label === 'reflect') return `reflected ${kinds.length <= 3 ? kinds.join('') : `${op.objects.length} emojis`}`;
+        if (op.label === 'repeat') return `arrayed ${kinds.length <= 3 ? kinds.join('') : 'emojis'} · ${plural(op.objects.length, 'copy').replace('copys', 'copies')}`;
+        if (op.label === 'reflect') return `mirrored ${kinds.length <= 3 ? kinds.join('') : `${op.objects.length} emojis`}`;
         return `${verb} ${who}`;
       }
       case 'delete-object':
@@ -7637,7 +8538,7 @@
         if (ARRANGE_WORDS[op.label] && op.groups.length) return `${ARRANGE_WORDS[op.label]} · ${whoOf(ids(op.groups))}`;
         return 'rearranged layers';
       case 'mirror-objects':
-        return `mirrored ${whoOf(ids(op.changes))}`;
+        return `flipped ${whoOf(ids(op.changes))}`;
       case 'set-flags':
         return `${FLAG_WORDS[op.label] || 'changed'} ${whoOf(ids(op.changes))}`;
       default:
@@ -9689,6 +10590,13 @@
     dom.galleryFile = $('.gallery__file');
     dom.galleryClose = $('.gallery__close');
     dom.helpButton = $('.control-button--help');
+    dom.overlapTitle = $('.overlap__title');
+    dom.overlapSeveral = $('.overlap__several');
+    dom.magnetButton = $('.control-button--magnet');
+    dom.statusBar = $('.control-bar--status');
+    dom.status = $('.status');
+    dom.statusText = $('.status__text');
+    dom.statusX = $('.status__x');
     dom.help = $('.help');
     dom.helpClose = $('.help__close');
     dom.helpBody = $('.help__body');
@@ -9790,6 +10698,8 @@
     dom.placer.addEventListener('click', onPlacerClick);
     dom.adjustBar.addEventListener('click', onAdjustClick);
     dom.helpButton.addEventListener('click', toggleHelp);
+    dom.magnetButton.addEventListener('click', toggleMagnet);
+    dom.statusX.addEventListener('click', onStatusClick);
     dom.help.querySelector('[data-help="tour"]').addEventListener('click', () => {
       closePanel();
       startTutorial();
@@ -9948,6 +10858,7 @@
     updateClearButton();
     syncCanvasPanel();
     bindEvents();
+    syncMagnetButton();
     resizeStage();
     fitView();
     refreshClosedTimeline(false);

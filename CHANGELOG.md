@@ -3,7 +3,31 @@
 all notable changes to moji are documented in this file.
 the newest revision appears first.
 
-## 0.0.10 — unreleased
+## 0.1.0 — 2026-12-16
+
+spatial freedom, precision and dense compositions. arrays and mirrors reach as far as you want, snapping lines things up, groups open for editing without being taken apart, select more and a better overlap chooser gather emoji that are too close to tap, and groups show their real shape. saved projects, `.moji` files and preferences are unchanged.
+
+### added
+
+- 🧲 snap, a round button beside ❓ (the only new permanent control; it says "snap on" or "snap off"). off until turned on, and remembered on this device. while it is on, what you move (one emoji, a group or several) catches on the canvas's centre lines or its exact centre, slides along a line it has caught on, and lets go when moved clearly past; turning catches every 15° of its own orientation, with a small angle badge; a mirror line catches at a quarter, the middle and three quarters of the canvas. catching feels the same at any zoom. guides never appear in exports, and a snapped move is one ordinary undo step.
+- edit group, in a group's speech bubble: change, move, flip, restack, duplicate, mirror, array or delete some of its emoji without ungrouping. the rest of the artwork dims and can't be selected; once some members are selected, the group's other members turn lighter too. entering and leaving add nothing to the timeline. (groups are one level deep in moji.)
+- select more, at the top of the speech bubble, set apart from the actions that change the artwork (or hold still on empty space, then draw): loops add everything whose centre falls inside, a tap on a chosen emoji takes it out, and loops can start over emoji. two fingers still pan and zoom and never move anything.
+- a pill above the timeline says what is selected ("3 selected", "select more · 3 selected" with a lit lasso, "editing group"). its round × (and escape) steps back out one level at a time: stop selecting more (the selection stays), clear the selection, leave the group. it never touches what is underneath, so a screen full of emoji can always be left.
+- the overlap chooser can choose several: "select several" shows check circles and the list stays open while you tick. it opens that way by itself while selecting more or when several things are selected.
+- groups in the layers panel and the overlap chooser are drawn as their real arrangement, fitted whole and in proportion.
+
+### changed
+
+- new names in the speech bubble: flip (was mirror, turns it around in place), mirror (was make a reflection, a mirrored copy), array (was repeat: in a line, in a grid, around a point). old projects and their timelines read the same as before, in the new words.
+- mirror: the dotted line starts on the selection's outer edge, so the copy starts right beside it, and it can be dragged anywhere: through the selection, beyond the canvas and the screen.
+- arrays: spacing and distance have no largest value. how many, across and down start with sensible numbers and a convenient slider, but go further with + or by typing; the slider widens to follow. the real limit is now 500 emoji at a time (was 150), counting every emoji of every group copy (across × down together for a grid), and reaching it says so. a whole artwork has no limit.
+- drawing: the same for how many emoji (up to 500).
+- the adjust sheet: tap a quantity to type it (a number keyboard on phones). the preview only changes once the number is done, and an emptied field puts the old number back. distance sliders adapt to the zoom. while adjusting, one finger on empty space pans too.
+- − and + in the adjust sheet are drawn, so they sit exactly in the middle of their circles; their touch area is bigger.
+- a speech bubble or chooser that is closing no longer catches the next tap.
+- help explains snap, edit group, select more, typing numbers and the pill's ×.
+
+## 0.0.10 — 2026-12-14
 
 a small correction and a tidier repository. nothing changes in how moji works, and saved projects, preferences and `.moji` files are untouched.
 
