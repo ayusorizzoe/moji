@@ -2314,8 +2314,9 @@
      or the mouse draws a free loop, which closes by itself on release, and
      everything whose centre falls inside joins the selection (a thin
      dashed blue line with the faintest blue inside; small dots mark every
-     centre that can be chosen, blue once chosen). each loop adds; a tap
-     on a chosen emoji takes it out again (a tap on another adds it). centres, not boxes, so
+     centre that can be chosen, blue once chosen). one loop, then lassoing
+     ends (the selection is ready to move); before it, a tap adds or takes
+     out one emoji. another hold-and-draw adds more. centres, not boxes, so
      heavily overlapping emoji are told apart. a group counts as one, at
      its centre, unless it is the group being edited, whose members count
      one by one; hidden and locked emoji are never chosen. two fingers (or
@@ -2381,7 +2382,12 @@
     lassoUnits().forEach((u) => {
       if (pointInPolygon(u.x, u.y, stroke.points)) u.ids.forEach((id) => next.add(id));
     });
+    // like a lasso tool: one loop, then it's done. the selection is ready
+    // to move, pinch or twist straight away; to add more, choose select
+    // more again or hold on empty space and draw another loop
+    endLasso();
     setSelection([...next]);
+    requestRender();
   }
 
   // the loop and the centres, drawn on the stage only
